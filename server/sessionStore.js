@@ -184,6 +184,9 @@ class SessionStore {
     if (!session || session.status !== 'paired') {
       return { ok: false, reason: 'session_expired_or_unpaired' };
     }
+    if (session.peer.connected) {
+      return { ok: false, reason: 'peer_still_connected' };
+    }
     const token = crypto.randomBytes(24).toString('base64url');
     const expiresAt = Date.now() + ttlMs;
     session.reconnectToken = token;
@@ -362,13 +365,22 @@ class SessionStore {
     return session;
   }
 
+  _recordExpiredId(sessionId) {
+    this.expiredIds.set(sessionId, Date.now());
+    // Hard cap prevents unbounded memory growth under churn DoS
+    if (this.expiredIds.size > 10_000) {
+      const oldestKey = this.expiredIds.keys().next().value;
+      if (oldestKey !== undefined) this.expiredIds.delete(oldestKey);
+    }
+  }
+
   deleteSession(sessionId, reason = 'closed') {
     const session = this.sessions.get(sessionId);
     if (!session) return false;
     this.sessions.delete(sessionId);
     this.codeIndex.delete(session.pairingCode);
     if (reason === 'expired') {
-      this.expiredIds.set(sessionId, Date.now());
+      this._recordExpiredId(sessionId);
     }
     return true;
   }
@@ -376,7 +388,7 @@ class SessionStore {
   _expireSession(session) {
     this.sessions.delete(session.id);
     this.codeIndex.delete(session.pairingCode);
-    this.expiredIds.set(session.id, Date.now());
+    this._recordExpiredId(session.id);
     try {
       this.onExpire(session);
     } catch {

@@ -185,19 +185,22 @@ const config = {
   resolvePublicOrigin(req) {
     if (publicOrigin) return publicOrigin;
 
-    const reqProto = req.secure || req.get('x-forwarded-proto') === 'https' ? 'https' : protocolFallback();
-    const reqHost = req.get('host') || `localhost:${port}`;
-    const hostname = reqHost.split(':')[0];
+    const forwardedHttps = this.trustProxy && req.get('x-forwarded-proto') === 'https';
+    const reqProto = req.secure || forwardedHttps ? 'https' : protocolFallback();
+    const rawHost = String(req.get('host') || '').trim();
+    // Validate Host header syntax strictly to defend against Host header injection into QR URLs
+    const safeHost = /^[a-zA-Z0-9.\-:\[\]]{1,253}$/.test(rawHost) ? rawHost : `localhost:${port}`;
+    const hostname = safeHost.split(':')[0];
 
     const isLocalhost =
       hostname === 'localhost' || hostname === '127.0.0.1' || hostname === '[::1]';
 
     if (!isProd && isLocalhost && config.lanIp) {
-      const portPart = reqHost.includes(':') ? `:${reqHost.split(':')[1]}` : `:${port}`;
+      const portPart = safeHost.includes(':') ? `:${safeHost.split(':')[1]}` : `:${port}`;
       return `${reqProto}://${config.lanIp}${portPart}`;
     }
 
-    return `${reqProto}://${reqHost}`;
+    return `${reqProto}://${safeHost}`;
   },
 };
 

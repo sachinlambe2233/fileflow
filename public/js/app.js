@@ -227,7 +227,7 @@
         }
         const modal = document.getElementById('reconnectQrModal');
         const slot = document.getElementById('reconnectQrSvgSlot');
-        if (slot) slot.innerHTML = ack.qrSvg;
+        if (slot) slot.innerHTML = U.sanitizeSvgMarkup(ack.qrSvg);
         if (modal) modal.hidden = false;
       });
     }

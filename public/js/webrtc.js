@@ -816,17 +816,41 @@
           break;
 
         case P.MSG.TRANSFER_OFFER: {
-          if (!Array.isArray(msg.files) || msg.files.length === 0) return;
-          const sanitizedFiles = msg.files.map((f, i) => ({
-            id: String(f.id || `f${i}`),
-            index: Number.isInteger(f.index) ? f.index : i,
-            name: U.sanitizeFilename(String(f.name || 'file')),
-            size: Math.max(0, Number(f.size) || 0),
-            type: String(f.type || 'application/octet-stream'),
-          }));
+          // Reject unexpected/nested offers while already receiving or with invalid metadata
+          if (this.recvState?.active) return;
+          if (!Array.isArray(msg.files) || msg.files.length === 0 || msg.files.length > 200) {
+            this._sendControl({
+              t: P.MSG.TRANSFER_REJECT,
+              transferId: String(msg.transferId || ''),
+              reason: 'Invalid transfer offer metadata (maximum 200 files per batch).',
+            });
+            return;
+          }
+          const sanitizedFiles = [];
+          for (let i = 0; i < msg.files.length; i += 1) {
+            const f = msg.files[i];
+            if (!f || typeof f !== 'object') continue;
+            const size = Number(f.size);
+            if (!Number.isFinite(size) || size < 0 || !Number.isSafeInteger(Math.floor(size))) {
+              this._sendControl({
+                t: P.MSG.TRANSFER_REJECT,
+                transferId: String(msg.transferId || ''),
+                reason: 'Invalid file size declared in transfer offer.',
+              });
+              return;
+            }
+            sanitizedFiles.push({
+              id: String(f.id || `f${i}`).slice(0, 64),
+              index: i,
+              name: U.sanitizeFilename(String(f.name || 'file')),
+              size: Math.floor(size),
+              type: String(f.type || 'application/octet-stream').slice(0, 128),
+            });
+          }
+          if (sanitizedFiles.length === 0) return;
           const totalBytes = sanitizedFiles.reduce((s, f) => s + f.size, 0);
           this.pendingIncomingOffer = {
-            transferId: String(msg.transferId || U.randomId('rx')),
+            transferId: String(msg.transferId || U.randomId('rx')).slice(0, 64),
             files: sanitizedFiles,
             totalBytes,
           };
@@ -914,6 +938,11 @@
         case P.MSG.TRANSFER_COMPLETE:
           if (this.recvState && this.recvState.transferId === msg.transferId) {
             const state = this.recvState;
+            const allVerified = state.items.every((f) => f.status === 'done' && f.verified);
+            if (!allVerified) {
+              await this._failReceive(state, 'Transfer ended prematurely before all files passed SHA-256 verification.');
+              return;
+            }
             const durationSec = Math.max(0.05, (performance.now() - state.startedAt) / 1000);
             const summary = {
               role: 'receiver',
@@ -998,6 +1027,16 @@
 
       const current = state.currentFile;
       if (decoded.fileIndex !== current.item.index) return;
+
+      // Strict chunk sequence & declared-size boundary check (prevents OOM / injection attacks)
+      if (decoded.chunkSeq !== current.expectedSeq) {
+        this._failReceive(state, `Chunk sequence error on "${current.item.name}" (expected #${current.expectedSeq}, got #${decoded.chunkSeq}).`);
+        return;
+      }
+      if (current.bytesReceived + decoded.payload.byteLength > current.item.size) {
+        this._failReceive(state, `Received more data than declared for "${current.item.name}". Transfer aborted for safety.`);
+        return;
+      }
 
       // Copy payload bytes cleanly because ArrayBuffer view must be retained or hashed safely
       const chunkBytes = new Uint8Array(decoded.payload.byteLength);

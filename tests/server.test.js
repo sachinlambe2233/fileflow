@@ -164,9 +164,13 @@ test('End-to-end HTTP API, QR generation, security headers, pairing, direction &
     await new Promise((r) => setTimeout(r, 80));
     assert.equal(attackerGotOffer, false);
 
-    // 9b. Reconnect QR flow: host-only issuance, peer disconnects, reconnectToken restores direction & burns after use
+    // 9b. Reconnect QR flow: host-only issuance, blocked while peer is connected, restored on disconnect, burned after use
     const attackerQrReq = await emitAck(attackerSock, 'session:get-reconnect-qr', {});
     assert.equal(attackerQrReq.ok, false);
+
+    const activePeerQrReq = await emitAck(hostSock, 'session:get-reconnect-qr', {});
+    assert.equal(activePeerQrReq.ok, false);
+    assert.equal(activePeerQrReq.error, 'peer_still_connected');
 
     const peerDiscPromise = new Promise((resolve) => hostSock.once('peer:disconnected', resolve));
     peerSock.close();
@@ -243,6 +247,46 @@ test('Origin policy rejects unauthorized cross-origin API requests in production
       headers: { Origin: 'https://fileflow.example.com' },
     });
     assert.equal(allowed.status, 200);
+    assert.ok((allowed.headers.get('permissions-policy') || '').includes('camera=(self)'));
+
+    // Malformed JSON must return clean JSON 400 (no stack trace / HTML)
+    const badJson = await fetch(`${baseUrl}/api/sessions`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: '{bad json',
+    });
+    assert.equal(badJson.status, 400);
+    const badJsonBody = await badJson.json();
+    assert.equal(typeof badJsonBody.error, 'string');
+    assert.ok(!badJsonBody.stack);
+  } finally {
+    await srv.close();
+  }
+});
+
+test('Rate limiter ignores spoofed X-Forwarded-For when trustProxy is false', async () => {
+  const srv = createFileFlowServer({
+    isProd: false,
+    trustProxy: false,
+    rateLimitApiMax: 3,
+    rateLimitWindowMs: 60_000,
+  });
+
+  await new Promise((resolve) => srv.server.listen(0, '127.0.0.1', resolve));
+  const { port } = srv.server.address();
+  const baseUrl = `http://127.0.0.1:${port}`;
+
+  try {
+    for (let i = 0; i < 3; i += 1) {
+      const r = await fetch(`${baseUrl}/api/health`, {
+        headers: { 'X-Forwarded-For': `10.0.0.${i + 1}` },
+      });
+      assert.equal(r.status, 200);
+    }
+    const blocked = await fetch(`${baseUrl}/api/health`, {
+      headers: { 'X-Forwarded-For': '10.0.0.99' },
+    });
+    assert.equal(blocked.status, 429);
   } finally {
     await srv.close();
   }

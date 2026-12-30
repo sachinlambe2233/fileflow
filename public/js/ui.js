@@ -205,7 +205,7 @@
            <span style="font-size:0.82rem;font-weight:600;">Generating secure session…</span>
          </div>`
       : s
-        ? s.qrSvg
+        ? U.sanitizeSvgMarkup(s.qrSvg) || `<div style="padding:14px;color:#b91c1c;font-size:0.85rem;font-weight:600;">Invalid QR output</div>`
         : `<div style="padding:14px;color:#b91c1c;font-size:0.85rem;font-weight:600;">${esc(state.sessionError)}</div>`;
 
     return `

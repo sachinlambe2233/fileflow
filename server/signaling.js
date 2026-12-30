@@ -25,7 +25,7 @@ function attachSignaling(io, sessionStore, config) {
   );
 
   io.on('connection', (socket) => {
-    const clientIp = getClientIp(socket.request);
+    const clientIp = getClientIp(socket.request, config.trustProxy);
     socket.data.sessionId = null;
     socket.data.role = null;
 

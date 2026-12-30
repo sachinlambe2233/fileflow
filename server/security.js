@@ -72,17 +72,21 @@ class SlidingWindowRateLimiter {
   }
 }
 
-function getClientIp(reqOrSocket) {
+function getClientIp(reqOrSocket, trustProxy = false) {
   if (!reqOrSocket) return 'unknown';
-  if (typeof reqOrSocket.ip === 'string' && reqOrSocket.ip) return reqOrSocket.ip;
-  const xff = reqOrSocket.headers && reqOrSocket.headers['x-forwarded-for'];
-  if (typeof xff === 'string' && xff.trim()) {
-    return xff.split(',')[0].trim();
+  // Only trust X-Forwarded-For when explicitly running behind a trusted reverse proxy
+  if (trustProxy) {
+    if (typeof reqOrSocket.ip === 'string' && reqOrSocket.ip) return reqOrSocket.ip;
+    const xff = reqOrSocket.headers && reqOrSocket.headers['x-forwarded-for'];
+    if (typeof xff === 'string' && xff.trim()) {
+      return xff.split(',')[0].trim();
+    }
   }
   return (
-    reqOrSocket.handshake?.address ||
     reqOrSocket.socket?.remoteAddress ||
     reqOrSocket.connection?.remoteAddress ||
+    reqOrSocket.handshake?.address ||
+    (typeof reqOrSocket.ip === 'string' && reqOrSocket.ip) ||
     'unknown'
   );
 }
@@ -141,7 +145,7 @@ function sanitizeFilename(input) {
   // Strip ASCII control characters and Unicode bidi override/isolate controls
   name = name.replace(/[\u0000-\u001F\u007F\u202A-\u202E\u2066-\u2069]/g, '');
   name = name.replace(/[<>:"|?*]/g, '_');
-  name = name.trim().replace(/^\.+/, '');
+  name = name.trim().replace(/^\.+/, '').replace(/[. ]+$/, '');
   if (!name || name === '.' || name === '..') name = 'file';
   if (RESERVED_WINDOWS_NAMES.test(name)) {
     name = `_${name}`;
@@ -209,9 +213,9 @@ function isValidIceCandidate(candidate) {
   return true;
 }
 
-function createExpressRateLimit(limiter) {
+function createExpressRateLimit(limiter, trustProxy = false) {
   return (req, res, next) => {
-    const result = limiter.allow(getClientIp(req));
+    const result = limiter.allow(getClientIp(req, trustProxy));
     res.setHeader('X-RateLimit-Remaining', String(result.remaining));
     if (!result.allowed) {
       res.setHeader('Retry-After', String(Math.ceil(result.retryAfterMs / 1000)));
@@ -224,7 +228,7 @@ function createExpressRateLimit(limiter) {
   };
 }
 
-function createCspDirectives() {
+function createCspDirectives(enableUpgradeInsecure = false) {
   return {
     defaultSrc: ["'self'"],
     scriptSrc: ["'self'"],
@@ -237,7 +241,7 @@ function createCspDirectives() {
     baseUri: ["'self'"],
     frameAncestors: ["'none'"],
     formAction: ["'self'"],
-    upgradeInsecureRequests: null,
+    upgradeInsecureRequests: enableUpgradeInsecure ? [] : null,
   };
 }
 

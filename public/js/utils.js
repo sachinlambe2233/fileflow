@@ -50,7 +50,7 @@
     let name = input.replace(/[/\\]/g, '_');
     name = name.replace(/[\u0000-\u001F\u007F\u202A-\u202E\u2066-\u2069]/g, '');
     name = name.replace(/[<>:"|?*]/g, '_');
-    name = name.trim().replace(/^\.+/, '');
+    name = name.trim().replace(/^\.+/, '').replace(/[. ]+$/, '');
     if (!name || name === '.' || name === '..') name = 'file';
     if (RESERVED_WINDOWS.test(name)) name = `_${name}`;
     if (name.length > 180) {
@@ -227,12 +227,25 @@
     return `${prefix}_${Date.now()}_${Math.random().toString(16).slice(2, 10)}`;
   }
 
+  /**
+   * Defense-in-depth sanitizer for server-generated SVG QR code markup.
+   * Ensures only a plain <svg> graphic with no script/foreignObject/event handlers is injected.
+   */
+  function sanitizeSvgMarkup(svg) {
+    if (typeof svg !== 'string') return '';
+    const trimmed = svg.trim();
+    if (!trimmed.startsWith('<svg') || !trimmed.endsWith('</svg>')) return '';
+    if (/<script|<foreignObject|<iframe|on[a-z]+\s*=|javascript:/i.test(trimmed)) return '';
+    return trimmed;
+  }
+
   root.FileFlowUtils = {
     formatBytes,
     formatSpeed,
     formatDuration,
     formatCountdown,
     sanitizeFilename,
+    sanitizeSvgMarkup,
     escapeHtml,
     getFileCategory,
     detectDeviceInfo,

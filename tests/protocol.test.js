@@ -65,6 +65,7 @@ test('sanitizeFilename blocks path traversal, bidi overrides, control chars, and
   assert.equal(security.sanitizeFilename('invoice\u202Efdp.exe'), 'invoicefdp.exe');
   assert.equal(security.sanitizeFilename('   ...hidden.pdf'), 'hidden.pdf');
   assert.equal(security.sanitizeFilename(''), 'file');
+  assert.equal(security.sanitizeFilename('report.pdf.  '), 'report.pdf');
   assert.equal(security.sanitizeFilename('normal_photo-2026.jpg'), 'normal_photo-2026.jpg');
   const longName = `${'a'.repeat(250)}.zip`;
   const cleanLong = security.sanitizeFilename(longName);

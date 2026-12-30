@@ -34,13 +34,19 @@ function createFileFlowServer(overrides = {}) {
     helmet({
       contentSecurityPolicy: {
         useDefaults: true,
-        directives: createCspDirectives(),
+        directives: createCspDirectives(effectiveConfig.tlsEnabled),
       },
       crossOriginEmbedderPolicy: false,
       crossOriginResourcePolicy: { policy: 'same-origin' },
       referrerPolicy: { policy: 'no-referrer' },
     })
   );
+
+  // Restrict powerful browser APIs — allow camera exclusively for same-origin QR scanning
+  app.use((_req, res, next) => {
+    res.setHeader('Permissions-Policy', 'camera=(self), microphone=(), geolocation=(), payment=(), usb=()');
+    next();
+  });
 
   // Strict JSON size cap — no files are ever uploaded to the server
   app.use(express.json({ limit: '64kb' }));
@@ -82,7 +88,7 @@ function createFileFlowServer(overrides = {}) {
     return next();
   });
 
-  app.use('/api', createExpressRateLimit(apiLimiter));
+  app.use('/api', createExpressRateLimit(apiLimiter, effectiveConfig.trustProxy));
 
   // Health endpoint (safe, no secrets)
   app.get('/api/health', (_req, res) => {
@@ -114,7 +120,7 @@ function createFileFlowServer(overrides = {}) {
   });
 
   // Create a new short-lived QR pairing session
-  app.post('/api/sessions', createExpressRateLimit(createLimiter), async (req, res) => {
+  app.post('/api/sessions', createExpressRateLimit(createLimiter, effectiveConfig.trustProxy), async (req, res) => {
     try {
       const hostLabel = sanitizeDeviceLabel(req.body?.deviceLabel, 'PC');
       const created = sessionStore.createSession({
@@ -227,6 +233,17 @@ function createFileFlowServer(overrides = {}) {
   app.get(['/', '/join', '/join/:code'], (_req, res) => {
     res.setHeader('Cache-Control', 'no-store');
     res.sendFile(indexHtml);
+  });
+
+  // Safe error handler — never leak stack traces, paths, or internal config
+  app.use((err, _req, res, _next) => {
+    if (err && err.type === 'entity.parse.failed') {
+      return res.status(400).json({ error: 'Invalid JSON request payload.' });
+    }
+    if (err && err.type === 'entity.too.large') {
+      return res.status(413).json({ error: 'Request payload exceeds allowed limit.' });
+    }
+    return res.status(500).json({ error: 'An internal server error occurred.' });
   });
 
   // Create HTTP or HTTPS server
