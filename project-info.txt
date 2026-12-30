@@ -1,0 +1,6 @@
+Project Name: FileFlow
+Project Type: Web-Based Universal File Sharing Platform
+Purpose: Fast and easy file sharing between computers and mobile devices without login or registration.
+Network Support: Same Network and Different Networks
+Development Environment: Google Antigravity
+Source Code Repository: GitHub
