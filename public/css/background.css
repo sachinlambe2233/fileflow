@@ -1,0 +1,451 @@
+/* ==========================================================================
+   FileFlow Dynamic Layered Ambient Background
+   GPU-composited transforms & opacity only. Zero layout shifts.
+   Adapts automatically to Dark/Light theme and active screen state.
+   ========================================================================== */
+
+:root {
+  --bg-motion-opacity: 1;
+  --bg-shape-opacity: 0.72;
+  --bg-ribbon-opacity: 0.55;
+  --bg-orb-opacity: 1;
+  --bg-canvas-opacity: 0.92;
+  --bg-cursor-color: rgba(99, 102, 241, 0.16);
+  --bg-cursor-color-2: rgba(6, 182, 212, 0.09);
+  --bg-shape-border: rgba(148, 163, 184, 0.2);
+  --bg-shape-fill: linear-gradient(135deg, rgba(99, 102, 241, 0.12), rgba(6, 182, 212, 0.05));
+  --bg-ring-color: rgba(99, 102, 241, 0.22);
+  --bg-ring-accent: rgba(6, 182, 212, 0.28);
+  --bg-ribbon-1: #6366f1;
+  --bg-ribbon-2: #06b6d4;
+  --bg-ribbon-3: #8b5cf6;
+  --bg-scroll-y: 0px;
+}
+
+:root[data-theme='light'] {
+  --bg-cursor-color: rgba(79, 70, 229, 0.11);
+  --bg-cursor-color-2: rgba(6, 182, 212, 0.07);
+  --bg-shape-border: rgba(15, 23, 42, 0.1);
+  --bg-shape-fill: linear-gradient(135deg, rgba(99, 102, 241, 0.09), rgba(6, 182, 212, 0.06));
+  --bg-ring-color: rgba(79, 70, 229, 0.16);
+  --bg-ring-accent: rgba(8, 145, 178, 0.22);
+  --bg-ribbon-1: #4f46e5;
+  --bg-ribbon-2: #0891b2;
+  --bg-ribbon-3: #7c3aed;
+  --bg-ribbon-opacity: 0.36;
+  --bg-shape-opacity: 0.62;
+  --bg-canvas-opacity: 0.72;
+}
+
+/* Screen-adaptive background mood & intensity */
+body[data-screen='home'],
+body[data-screen='join'] {
+  --bg-shape-opacity: 0.78;
+  --bg-ribbon-opacity: 0.56;
+  --bg-orb-opacity: 1;
+  --bg-canvas-opacity: 0.92;
+}
+
+body[data-screen='connected'],
+body[data-screen='direction'] {
+  --bg-shape-opacity: 0.68;
+  --bg-ribbon-opacity: 0.62;
+  --bg-orb-opacity: 0.94;
+  --bg-canvas-opacity: 0.85;
+}
+
+body[data-screen='send-select'],
+body[data-screen='receive-approve'] {
+  --bg-shape-opacity: 0.36;
+  --bg-ribbon-opacity: 0.26;
+  --bg-orb-opacity: 0.72;
+  --bg-canvas-opacity: 0.48;
+}
+
+body[data-screen='transferring'] {
+  --bg-shape-opacity: 0.44;
+  --bg-ribbon-opacity: 0.68;
+  --bg-orb-opacity: 0.88;
+  --bg-canvas-opacity: 0.66;
+}
+
+body[data-screen='completed'] {
+  --bg-shape-opacity: 0.56;
+  --bg-ribbon-opacity: 0.52;
+  --bg-orb-opacity: 0.92;
+  --bg-canvas-opacity: 0.8;
+  --bg-ribbon-1: #10b981;
+  --bg-ribbon-2: #06b6d4;
+}
+
+body[data-screen='failed'] {
+  --bg-shape-opacity: 0.26;
+  --bg-ribbon-opacity: 0.16;
+  --bg-orb-opacity: 0.58;
+  --bg-canvas-opacity: 0.32;
+}
+
+:root[data-theme='light'] body[data-screen='send-select'],
+:root[data-theme='light'] body[data-screen='receive-approve'] {
+  --bg-shape-opacity: 0.32;
+  --bg-ribbon-opacity: 0.2;
+  --bg-canvas-opacity: 0.36;
+}
+
+/* Main fixed background container */
+.scene-bg {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 0;
+  overflow: hidden;
+  contain: strict;
+}
+
+/* Layer 1: Volumetric drifting gradient orbs */
+.scene-orbs {
+  position: absolute;
+  inset: 0;
+  opacity: var(--bg-orb-opacity);
+  transition: opacity 700ms var(--ease-out);
+  transform: translate3d(0, calc(var(--bg-scroll-y) * -0.15), 0);
+}
+
+.scene-orb {
+  position: absolute;
+  border-radius: 50%;
+  filter: blur(88px);
+  will-change: transform;
+  animation: ffOrbDrift 22s ease-in-out infinite;
+}
+
+.scene-orb--1 {
+  width: min(56vw, 680px);
+  height: min(56vw, 680px);
+  top: -18%;
+  left: -12%;
+  background: var(--orb-1);
+}
+
+.scene-orb--2 {
+  width: min(52vw, 600px);
+  height: min(52vw, 600px);
+  bottom: -20%;
+  right: -10%;
+  background: var(--orb-2);
+  animation-duration: 26s;
+  animation-delay: -7s;
+}
+
+.scene-orb--3 {
+  width: min(38vw, 440px);
+  height: min(38vw, 440px);
+  top: 38%;
+  left: 52%;
+  background: var(--orb-3);
+  animation-duration: 30s;
+  animation-delay: -14s;
+}
+
+@keyframes ffOrbDrift {
+  0%, 100% { transform: translate3d(0, 0, 0) scale(1); }
+  33% { transform: translate3d(32px, -22px, 0) scale(1.06); }
+  66% { transform: translate3d(-20px, 24px, 0) scale(0.96); }
+}
+
+/* Layer 2: Soft perspective grid horizon */
+.scene-grid {
+  position: absolute;
+  inset: -38% -22% 0 -22%;
+  background-image:
+    linear-gradient(to right, var(--grid-line) 1px, transparent 1px),
+    linear-gradient(to bottom, var(--grid-line) 1px, transparent 1px);
+  background-size: 64px 64px;
+  transform: perspective(680px) rotateX(58deg) translate3d(0, 12%, 0);
+  transform-origin: center top;
+  mask-image: radial-gradient(ellipse 72% 58% at 50% 62%, #000 0%, transparent 78%);
+  -webkit-mask-image: radial-gradient(ellipse 72% 58% at 50% 62%, #000 0%, transparent 78%);
+  opacity: 0.85;
+  animation: ffGridScroll 18s linear infinite;
+}
+
+@keyframes ffGridScroll {
+  from { background-position: 0 0; }
+  to { background-position: 0 64px; }
+}
+
+/* Layer 3: Cursor-following ambient spotlight (desktop pointer devices only) */
+.scene-cursor-glow {
+  position: fixed;
+  top: 0;
+  left: 0;
+  width: 560px;
+  height: 560px;
+  margin-left: -280px;
+  margin-top: -280px;
+  border-radius: 50%;
+  background: radial-gradient(
+    circle,
+    var(--bg-cursor-color) 0%,
+    var(--bg-cursor-color-2) 38%,
+    transparent 70%
+  );
+  opacity: 0;
+  will-change: transform, opacity;
+  transition: opacity 420ms var(--ease-out);
+  pointer-events: none;
+}
+
+.scene-cursor-glow.is-active {
+  opacity: 1;
+}
+
+/* Layer 4: Flowing SVG Bezier connection ribbons */
+.scene-ribbons {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: var(--bg-ribbon-opacity);
+  transition: opacity 700ms var(--ease-out);
+  transform: translate3d(0, calc(var(--bg-scroll-y) * -0.08), 0);
+}
+
+.flow-path {
+  fill: none;
+  stroke-linecap: round;
+}
+
+.flow-path--base {
+  stroke-width: 1.25;
+  opacity: 0.24;
+}
+
+.flow-path--pulse {
+  stroke-width: 2;
+  stroke-dasharray: 90 900;
+  stroke-dashoffset: 0;
+  animation: ffPulseGlide 11s linear infinite;
+}
+
+.flow-path--pulse-2 {
+  stroke-dasharray: 70 760;
+  animation-duration: 14s;
+  animation-delay: -5s;
+}
+
+.flow-path--pulse-3 {
+  stroke-dasharray: 60 680;
+  animation-duration: 16s;
+  animation-delay: -9s;
+}
+
+body[data-screen='transferring'] .flow-path--pulse {
+  animation-duration: 5.5s;
+}
+
+body[data-screen='transferring'] .flow-path--pulse-2 {
+  animation-duration: 7s;
+}
+
+@keyframes ffPulseGlide {
+  from { stroke-dashoffset: 990; }
+  to { stroke-dashoffset: 0; }
+}
+
+/* Layer 5: Floating 3D-inspired abstract shapes (kept peripheral for clarity) */
+.scene-shapes {
+  position: absolute;
+  inset: 0;
+  opacity: var(--bg-shape-opacity);
+  transition: opacity 700ms var(--ease-out);
+  perspective: 900px;
+  transform: translate3d(0, calc(var(--bg-scroll-y) * -0.22), 0);
+}
+
+.geo-shape {
+  position: absolute;
+  pointer-events: none;
+  will-change: transform;
+}
+
+/* Dual orbital ring — top right peripheral */
+.geo-orbit {
+  width: clamp(190px, 24vw, 340px);
+  height: clamp(190px, 24vw, 340px);
+  top: clamp(-40px, 3vh, 36px);
+  right: clamp(-70px, -2vw, -10px);
+  transform-style: preserve-3d;
+  animation: ffOrbitFloat 24s ease-in-out infinite;
+}
+
+.geo-orbit::before,
+.geo-orbit::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  border: 1.5px solid var(--bg-ring-color);
+}
+
+.geo-orbit::before {
+  transform: rotateX(66deg) rotateY(18deg);
+  box-shadow: inset 0 0 28px rgba(99, 102, 241, 0.08);
+}
+
+.geo-orbit::after {
+  inset: 16%;
+  border-style: dashed;
+  border-color: var(--bg-ring-accent);
+  animation: ffSpinSlow 36s linear infinite;
+}
+
+@keyframes ffOrbitFloat {
+  0%, 100% { transform: translate3d(0, 0, 0) rotateZ(0deg); }
+  50% { transform: translate3d(-16px, 22px, 0) rotateZ(12deg); }
+}
+
+@keyframes ffSpinSlow {
+  from { transform: rotateX(62deg) rotateY(-22deg) rotateZ(0deg); }
+  to { transform: rotateX(62deg) rotateY(-22deg) rotateZ(360deg); }
+}
+
+/* Translucent 3D diamond prism — left mid edge */
+.geo-prism {
+  width: clamp(68px, 7.5vw, 118px);
+  height: clamp(68px, 7.5vw, 118px);
+  top: 28%;
+  left: clamp(-24px, 2vw, 38px);
+  border-radius: 22px;
+  background: var(--bg-shape-fill);
+  border: 1px solid var(--bg-shape-border);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.16),
+    0 20px 50px -18px rgba(99, 102, 241, 0.25);
+  animation: ffPrismFloat 18s ease-in-out infinite;
+}
+
+@keyframes ffPrismFloat {
+  0%, 100% { transform: translate3d(0, 0, 0) rotateX(22deg) rotateY(-18deg) rotateZ(32deg); }
+  50% { transform: translate3d(14px, -24px, 0) rotateX(36deg) rotateY(20deg) rotateZ(48deg); }
+}
+
+/* Rounded glass ring halo — bottom left peripheral */
+.geo-halo {
+  width: clamp(140px, 16vw, 230px);
+  height: clamp(140px, 16vw, 230px);
+  bottom: clamp(-40px, 2vh, 28px);
+  left: clamp(-50px, 4vw, 60px);
+  border-radius: 50%;
+  border: 1.5px solid var(--bg-shape-border);
+  background: radial-gradient(circle at 30% 30%, rgba(6, 182, 212, 0.1), transparent 68%);
+  animation: ffHaloDrift 20s ease-in-out infinite;
+}
+
+@keyframes ffHaloDrift {
+  0%, 100% { transform: translate3d(0, 0, 0) scale(1); }
+  50% { transform: translate3d(20px, -16px, 0) scale(1.08); }
+}
+
+/* Subtle floating data capsule — right lower edge */
+.geo-capsule {
+  width: clamp(82px, 8vw, 132px);
+  height: clamp(30px, 3vw, 44px);
+  bottom: 18%;
+  right: clamp(12px, 4vw, 68px);
+  border-radius: 999px;
+  background: var(--bg-shape-fill);
+  border: 1px solid var(--bg-shape-border);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  animation: ffCapsuleFloat 15s ease-in-out infinite;
+}
+
+.geo-capsule::before {
+  content: '';
+  position: absolute;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  left: 12px;
+  top: 50%;
+  transform: translateY(-50%);
+  background: var(--brand-cyan);
+  box-shadow: 0 0 12px var(--brand-cyan);
+}
+
+.geo-capsule::after {
+  content: '';
+  position: absolute;
+  left: 30px;
+  right: 16px;
+  top: 50%;
+  height: 3px;
+  transform: translateY(-50%);
+  border-radius: 99px;
+  background: linear-gradient(90deg, var(--brand-indigo), var(--brand-cyan), transparent);
+}
+
+@keyframes ffCapsuleFloat {
+  0%, 100% { transform: translate3d(0, 0, 0) rotate(-14deg); }
+  50% { transform: translate3d(-12px, -18px, 0) rotate(-8deg); }
+}
+
+/* Layer 6: Lightweight Interactive Constellation Canvas */
+.scene-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+  opacity: var(--bg-canvas-opacity);
+  transition: opacity 700ms var(--ease-out);
+  pointer-events: none;
+}
+
+/* Pause CSS animations when page tab is hidden */
+body.is-bg-paused .scene-orb,
+body.is-bg-paused .scene-grid,
+body.is-bg-paused .flow-path--pulse,
+body.is-bg-paused .geo-shape,
+body.is-bg-paused .geo-orbit::after {
+  animation-play-state: paused !important;
+}
+
+/* Trim heavy blur/shapes on small/mobile screens for smooth 60fps & battery life */
+@media (max-width: 760px) {
+  .scene-orb {
+    filter: blur(62px);
+  }
+  .geo-prism,
+  .geo-capsule {
+    display: none;
+  }
+  .scene-cursor-glow {
+    display: none;
+  }
+  .flow-path--pulse-3 {
+    display: none;
+  }
+}
+
+/* Respect OS reduced-motion preference */
+@media (prefers-reduced-motion: reduce) {
+  .scene-orb,
+  .scene-grid,
+  .flow-path--pulse,
+  .geo-shape,
+  .geo-orbit::after {
+    animation: none !important;
+  }
+  .scene-cursor-glow {
+    display: none !important;
+  }
+  .scene-orbs,
+  .scene-ribbons,
+  .scene-shapes {
+    transform: none !important;
+  }
+}

@@ -1,0 +1,232 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#060a16" />
+  <meta name="description" content="FileFlow — Fast, secure, peer-to-peer WebRTC file transfer platform with instant QR code pairing and zero mandatory login." />
+  <title>FileFlow — Instant Peer-to-Peer File Transfer</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=Space+Grotesk:wght@600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/css/tokens.css" />
+  <link rel="stylesheet" href="/css/base.css" />
+  <link rel="stylesheet" href="/css/background.css" />
+  <link rel="stylesheet" href="/css/scanner.css" />
+  <link rel="stylesheet" href="/css/screens.css" />
+  <script src="/js/theme.js"></script>
+</head>
+<body data-screen="home">
+  <!-- Dynamic Layered Ambient 3D Background -->
+  <div class="scene-bg" aria-hidden="true">
+    <div class="scene-orbs">
+      <div class="scene-orb scene-orb--1"></div>
+      <div class="scene-orb scene-orb--2"></div>
+      <div class="scene-orb scene-orb--3"></div>
+    </div>
+    <div class="scene-grid"></div>
+    <div class="scene-cursor-glow" id="sceneCursorGlow"></div>
+
+    <!-- Flowing SVG Data-Transfer Ribbons -->
+    <svg class="scene-ribbons" viewBox="0 0 1440 900" preserveAspectRatio="xMidYMid slice" fill="none">
+      <defs>
+        <linearGradient id="ffFlowGrad1" x1="0%" y1="0%" x2="100%" y2="0%">
+          <stop offset="0%" stop-color="#6366f1" stop-opacity="0"/>
+          <stop offset="50%" stop-color="#06b6d4" stop-opacity="1"/>
+          <stop offset="100%" stop-color="#8b5cf6" stop-opacity="0"/>
+        </linearGradient>
+        <linearGradient id="ffFlowGrad2" x1="100%" y1="0%" x2="0%" y2="0%">
+          <stop offset="0%" stop-color="#8b5cf6" stop-opacity="0"/>
+          <stop offset="50%" stop-color="#6366f1" stop-opacity="0.9"/>
+          <stop offset="100%" stop-color="#06b6d4" stop-opacity="0"/>
+        </linearGradient>
+      </defs>
+      <path class="flow-path flow-path--base" stroke="url(#ffFlowGrad1)" d="M-120 260 C 260 110, 520 430, 920 290 C 1180 200, 1340 160, 1580 240"/>
+      <path class="flow-path flow-path--pulse" stroke="url(#ffFlowGrad1)" d="M-120 260 C 260 110, 520 430, 920 290 C 1180 200, 1340 160, 1580 240"/>
+
+      <path class="flow-path flow-path--base" stroke="url(#ffFlowGrad2)" d="M-100 680 C 300 540, 620 790, 1020 610 C 1240 510, 1380 540, 1560 440"/>
+      <path class="flow-path flow-path--pulse flow-path--pulse-2" stroke="url(#ffFlowGrad2)" d="M-100 680 C 300 540, 620 790, 1020 610 C 1240 510, 1380 540, 1560 440"/>
+
+      <path class="flow-path flow-path--base" stroke="url(#ffFlowGrad1)" d="M-80 480 C 340 350, 740 560, 1180 390 C 1320 340, 1440 360, 1560 320"/>
+      <path class="flow-path flow-path--pulse flow-path--pulse-3" stroke="url(#ffFlowGrad1)" d="M-80 480 C 340 350, 740 560, 1180 390 C 1320 340, 1440 360, 1560 320"/>
+    </svg>
+
+    <!-- Floating 3D-Inspired Abstract Geometry -->
+    <div class="scene-shapes">
+      <div class="geo-shape geo-orbit"></div>
+      <div class="geo-shape geo-prism"></div>
+      <div class="geo-shape geo-halo"></div>
+      <div class="geo-shape geo-capsule"></div>
+    </div>
+
+    <!-- Interactive Node & Data-Packet Canvas -->
+    <canvas class="scene-canvas" id="bgCanvas"></canvas>
+  </div>
+
+  <!-- Top Navigation -->
+  <header class="topbar">
+    <div class="topbar-inner">
+      <button type="button" class="brand" id="btnHomeBrand" aria-label="FileFlow Home">
+        <span class="brand-mark" aria-hidden="true">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none">
+            <path d="M4.5 14.5C4.5 10.2 8 6.5 12.5 6.5H18" stroke="#fff" stroke-width="2.2" stroke-linecap="round"/>
+            <path d="M15.5 3.5L19 6.5L15.5 9.5" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+            <path d="M19.5 9.5C19.5 13.8 16 17.5 11.5 17.5H6" stroke="#c7d2fe" stroke-width="2.2" stroke-linecap="round"/>
+            <path d="M8.5 14.5L5 17.5L8.5 20.5" stroke="#c7d2fe" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
+        </span>
+        <span class="brand-text">
+          <span class="brand-name">FileFlow</span>
+          <span class="brand-tag">Direct P2P Transfer</span>
+        </span>
+      </button>
+
+      <div class="topbar-actions">
+        <span class="pill" id="headerConnPill">
+          <span class="status-dot status-dot--pulse"></span>
+          <span id="headerConnLabel">Initializing…</span>
+        </span>
+        <button type="button" class="btn btn-secondary btn-sm" id="btnHeaderManualJoin" title="Connect using a 6-character code">
+          Enter Code
+        </button>
+        <button type="button" class="btn btn-secondary btn-icon" id="btnThemeToggle" aria-label="Toggle light and dark theme" title="Toggle theme">
+          <span id="themeIconSlot" aria-hidden="true"></span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <!-- Main Dynamic Screen Container -->
+  <main class="app-main" id="appRoot" aria-live="polite"></main>
+
+  <!-- Global SVG Gradient Definitions -->
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+    <defs>
+      <linearGradient id="ffRingGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+        <stop offset="0%" stop-color="#6366f1"/>
+        <stop offset="50%" stop-color="#8b5cf6"/>
+        <stop offset="100%" stop-color="#06b6d4"/>
+      </linearGradient>
+    </defs>
+  </svg>
+
+  <!-- Manual Join Modal -->
+  <div class="modal-backdrop" id="manualJoinModal" hidden>
+    <div class="glass-card modal-card" role="dialog" aria-modal="true" aria-labelledby="manualModalTitle">
+      <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:14px;">
+        <h3 id="manualModalTitle" style="margin:0;font-family:var(--font-display);font-size:1.25rem;">Connect with Pairing Code</h3>
+        <button type="button" class="btn btn-ghost btn-icon" id="btnCloseManualModal" aria-label="Close modal">✕</button>
+      </div>
+      <p class="text-secondary" style="margin:0 0 16px;font-size:0.9rem;line-height:1.5;">
+        Enter the 6-character code displayed next to the QR code on the other device.
+      </p>
+      <form id="manualJoinModalForm" style="display:flex;flex-direction:column;gap:12px;">
+        <input
+          type="text"
+          class="input input-code"
+          id="manualCodeModalInput"
+          placeholder="ABC-234"
+          maxlength="7"
+          autocomplete="off"
+          autocapitalize="characters"
+          spellcheck="false"
+          required
+        />
+        <input
+          type="text"
+          class="input"
+          id="manualDeviceNameInput"
+          placeholder="Your device name (optional)"
+          maxlength="48"
+        />
+        <button type="submit" class="btn btn-primary btn-lg">Connect Securely</button>
+        <button type="button" class="btn btn-secondary" id="btnModalOpenScanner">Scan QR Code to Connect</button>
+      </form>
+    </div>
+  </div>
+
+  <!-- Built-in Mobile Camera QR Scanner Modal -->
+  <div class="modal-backdrop" id="qrScannerModal" hidden>
+    <div class="glass-card scanner-modal-card" role="dialog" aria-modal="true" aria-labelledby="scannerModalTitle">
+      <div class="scanner-header">
+        <h3 id="scannerModalTitle" class="scanner-title">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/>
+          </svg>
+          Scan FileFlow QR Code
+        </h3>
+        <button type="button" class="btn btn-ghost btn-icon" id="btnScannerClose" aria-label="Close scanner">✕</button>
+      </div>
+
+      <div class="scanner-viewport" id="qrScannerViewport">
+        <video class="scanner-video" id="qrScannerVideo" playsinline muted autoplay></video>
+        <div class="scanner-reticle" aria-hidden="true">
+          <div class="scanner-frame">
+            <span class="scanner-corner scanner-corner--tl"></span>
+            <span class="scanner-corner scanner-corner--tr"></span>
+            <span class="scanner-corner scanner-corner--bl"></span>
+            <span class="scanner-corner scanner-corner--br"></span>
+            <span class="scanner-laser"></span>
+          </div>
+        </div>
+        <div class="scanner-placeholder" id="qrScannerPlaceholder">
+          <span id="qrScannerPlaceholderText">Camera ready</span>
+        </div>
+      </div>
+
+      <div class="scanner-status" id="qrScannerStatus" role="status" aria-live="polite">
+        Point your camera at the FileFlow QR code shown on the PC screen.
+      </div>
+
+      <div class="scanner-controls">
+        <button type="button" class="btn btn-primary btn-sm" id="btnScannerStart">Start Camera</button>
+        <button type="button" class="btn btn-secondary btn-sm" id="btnScannerStop" disabled>Stop Camera</button>
+        <button type="button" class="btn btn-secondary btn-sm" id="btnScannerSwitch" disabled>Switch Camera</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Host Reconnect QR Modal (keeps the SAME session — no duplicate session) -->
+  <div class="modal-backdrop" id="reconnectQrModal" hidden>
+    <div class="glass-card modal-card" role="dialog" aria-modal="true" aria-labelledby="reconnectQrTitle" style="text-align:center;">
+      <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px;">
+        <h3 id="reconnectQrTitle" style="margin:0;font-family:var(--font-display);font-size:1.18rem;">Reconnect Same Session</h3>
+        <button type="button" class="btn btn-ghost btn-icon" id="btnCloseReconnectQrModal" aria-label="Close modal">✕</button>
+      </div>
+      <p class="text-secondary" style="margin:0 0 14px;font-size:0.86rem;line-height:1.5;">
+        Scan this single-use reconnect QR with your disconnected phone to restore this session without creating a duplicate.
+      </p>
+      <div class="qr-box" id="reconnectQrSvgSlot" style="margin:0 auto 14px;width:210px;height:210px;"></div>
+      <p class="text-muted" id="reconnectQrMeta" style="margin:0;font-size:0.8rem;">Valid for 5 minutes · single use</p>
+    </div>
+  </div>
+
+  <!-- Toast Stack -->
+  <div class="toast-container" id="toastContainer" aria-live="assertive"></div>
+
+  <!-- Footer -->
+  <footer class="site-footer">
+    <div class="footer-inner">
+      <span><strong>FileFlow</strong> — Encrypted WebRTC Peer-to-Peer File Transfer</span>
+      <div class="footer-links">
+        <span>No account required</span>
+        <span>No server file storage</span>
+        <span>SHA-256 verified</span>
+      </div>
+    </div>
+  </footer>
+
+  <!-- Scripts (served locally, zero external runtime dependencies) -->
+  <script src="/socket.io/socket.io.js"></script>
+  <script src="/js/sha256.js"></script>
+  <script src="/js/zip.js"></script>
+  <script src="/js/protocol.js"></script>
+  <script src="/js/utils.js"></script>
+  <script src="/js/webrtc.js"></script>
+  <script src="/vendor/jsqr.js"></script>
+  <script src="/js/qr-scanner.js"></script>
+  <script src="/js/ui.js"></script>
+  <script src="/js/background.js"></script>
+  <script src="/js/app.js"></script>
+</body>
+</html>
