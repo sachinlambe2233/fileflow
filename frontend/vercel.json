@@ -7,11 +7,11 @@
   "rewrites": [
     {
       "source": "/join",
-      "destination": "/index.html"
+      "destination": "/"
     },
     {
       "source": "/join/:code",
-      "destination": "/index.html"
+      "destination": "/"
     }
   ],
   "headers": [
