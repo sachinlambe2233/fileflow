@@ -2,15 +2,16 @@
   "name": "fileflow",
   "version": "1.0.0",
   "description": "FileFlow — Fast, secure, peer-to-peer WebRTC file transfer platform with QR-code pairing.",
-  "main": "server/index.js",
+  "main": "backend/server/index.js",
   "private": true,
   "engines": {
     "node": ">=20.0.0"
   },
   "scripts": {
-    "start": "node server/index.js",
-    "dev": "node --watch server/index.js",
-    "build:vercel": "node scripts/build-vercel.js",
+    "start": "node backend/server/index.js",
+    "dev": "node --watch backend/server/index.js",
+    "build:frontend": "node frontend/build.js",
+    "build:vercel": "node frontend/build.js",
     "test": "node --test tests/*.test.js"
   },
   "dependencies": {

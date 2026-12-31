@@ -211,41 +211,35 @@ function createFileFlowServer(overrides = {}) {
     res.status(404).json({ error: 'API endpoint not found.' });
   });
 
-  // Serve locally installed client libraries for offline-capable & split-host support
-  const jsqrPath = path.resolve(__dirname, '..', 'node_modules', 'jsqr', 'dist', 'jsQR.js');
-  const socketIoClientPath = path.resolve(
-    __dirname,
-    '..',
-    'node_modules',
-    'socket.io',
-    'client-dist',
-    'socket.io.min.js'
-  );
-  app.get('/vendor/jsqr.js', (_req, res) => {
-    res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
-    res.sendFile(jsqrPath);
-  });
-  app.get('/vendor/socket.io.min.js', (_req, res) => {
-    res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
-    res.sendFile(socketIoClientPath);
-  });
-
-  // Static frontend assets
-  const publicDir = path.resolve(__dirname, '..', 'public');
-  app.use(
-    express.static(publicDir, {
-      index: false,
-      maxAge: effectiveConfig.isProd ? '1h' : 0,
-      etag: true,
-    })
-  );
-
-  // SPA entry routes
+  // Serve frontend static assets when running the combined repo locally.
+  // When backend/ is deployed standalone on Render, frontend/public does not exist
+  // and / responds cleanly with API status JSON.
+  const publicDir = path.resolve(__dirname, '..', '..', 'frontend', 'public');
   const indexHtml = path.join(publicDir, 'index.html');
-  app.get(['/', '/join', '/join/:code'], (_req, res) => {
-    res.setHeader('Cache-Control', 'no-store');
-    res.sendFile(indexHtml);
-  });
+  if (fs.existsSync(indexHtml)) {
+    app.use(
+      express.static(publicDir, {
+        index: false,
+        maxAge: effectiveConfig.isProd ? '1h' : 0,
+        etag: true,
+      })
+    );
+
+    // SPA entry routes
+    app.get(['/', '/join', '/join/:code'], (_req, res) => {
+      res.setHeader('Cache-Control', 'no-store');
+      res.sendFile(indexHtml);
+    });
+  } else {
+    app.get('/', (_req, res) => {
+      res.json({
+        status: 'ok',
+        service: 'FileFlow API',
+        version: '1.0.0',
+        health: '/api/health',
+      });
+    });
+  }
 
   // Safe error handler — never leak stack traces, paths, or internal config
   app.use((err, _req, res, _next) => {

@@ -3,7 +3,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { io: ioClient } = require('socket.io-client');
-const { createFileFlowServer } = require('../server/index');
+const { createFileFlowServer } = require('../backend/server/index');
 
 function connectClient(url, opts = {}) {
   return new Promise((resolve, reject) => {

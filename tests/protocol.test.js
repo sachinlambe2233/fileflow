@@ -4,12 +4,12 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const crypto = require('node:crypto');
 
-const { StreamingSHA256, sha256Hex } = require('../public/js/sha256');
-const { createZipBlob, crc32 } = require('../public/js/zip');
-const { parseFileFlowQrPayload } = require('../public/js/qr-scanner');
-const protocol = require('../public/js/protocol');
-const security = require('../server/security');
-const { SessionStore } = require('../server/sessionStore');
+const { StreamingSHA256, sha256Hex } = require('../frontend/public/js/sha256');
+const { createZipBlob, crc32 } = require('../frontend/public/js/zip');
+const { parseFileFlowQrPayload } = require('../frontend/public/js/qr-scanner');
+const protocol = require('../frontend/public/js/protocol');
+const security = require('../backend/server/security');
+const { SessionStore } = require('../backend/server/sessionStore');
 
 function nodeSha256(buf) {
   return crypto.createHash('sha256').update(buf).digest('hex');
