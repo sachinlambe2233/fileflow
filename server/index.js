@@ -211,11 +211,23 @@ function createFileFlowServer(overrides = {}) {
     res.status(404).json({ error: 'API endpoint not found.' });
   });
 
-  // Serve locally installed jsQR library for offline-capable built-in QR scanning
+  // Serve locally installed client libraries for offline-capable & split-host support
   const jsqrPath = path.resolve(__dirname, '..', 'node_modules', 'jsqr', 'dist', 'jsQR.js');
+  const socketIoClientPath = path.resolve(
+    __dirname,
+    '..',
+    'node_modules',
+    'socket.io',
+    'client-dist',
+    'socket.io.min.js'
+  );
   app.get('/vendor/jsqr.js', (_req, res) => {
     res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
     res.sendFile(jsqrPath);
+  });
+  app.get('/vendor/socket.io.min.js', (_req, res) => {
+    res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
+    res.sendFile(socketIoClientPath);
   });
 
   // Static frontend assets
@@ -270,6 +282,22 @@ function createFileFlowServer(overrides = {}) {
       }
       return callback('Origin not allowed', false);
     },
+  });
+
+  io.engine.use((req, res, next) => {
+    const origin = req.headers.origin;
+    if (origin && isAllowedOrigin(origin, req.headers.host, effectiveConfig)) {
+      res.setHeader('Access-Control-Allow-Origin', origin);
+      res.setHeader('Vary', 'Origin');
+      res.setHeader('Access-Control-Allow-Methods', 'GET,POST,OPTIONS');
+      res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+      if (req.method === 'OPTIONS') {
+        res.writeHead(204);
+        res.end();
+        return;
+      }
+    }
+    next();
   });
 
   signalingHandle = attachSignaling(io, sessionStore, effectiveConfig);

@@ -11,6 +11,8 @@
   const P = window.FileFlowProtocol;
   const Theme = window.FileFlowTheme;
   const TransferEngine = window.FileFlowTransferEngine;
+  const API_BASE = String(window.FILEFLOW_CONFIG?.apiBase || '').replace(/\/+$/, '');
+  const apiUrl = (path) => `${API_BASE}${path}`;
 
   const caps = U.checkCapabilities();
   const myDevice = U.detectDeviceInfo();
@@ -267,7 +269,7 @@
   function ensureSocket() {
     if (socket) return socket;
 
-    socket = window.io({
+    socket = window.io(API_BASE || undefined, {
       transports: ['websocket', 'polling'],
       reconnection: true,
       reconnectionAttempts: 8,
@@ -653,7 +655,7 @@
 
     // Terminate previous unused session immediately
     if (state.hostSession?.sessionId && state.hostSession?.hostToken) {
-      fetch(`/api/sessions/${state.hostSession.sessionId}`, {
+      fetch(apiUrl(`/api/sessions/${state.hostSession.sessionId}`), {
         method: 'DELETE',
         headers: { 'X-Session-Token': state.hostSession.hostToken },
       }).catch(() => {});
@@ -679,7 +681,7 @@
     goToScreen('home');
 
     try {
-      const resp = await fetch('/api/sessions', {
+      const resp = await fetch(apiUrl('/api/sessions'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ deviceLabel: state.myDevice.label }),
@@ -1217,7 +1219,7 @@
     }
 
     try {
-      const cfgResp = await fetch('/api/config');
+      const cfgResp = await fetch(apiUrl('/api/config'));
       if (cfgResp.ok) {
         state.publicConfig = await cfgResp.json();
         state.chunkSize = state.publicConfig.defaultChunkSize || P.DEFAULT_CHUNK_SIZE;
