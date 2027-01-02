@@ -60,23 +60,34 @@ test('Binary chunk frame encode/decode round-trip preserves header and payload b
   assert.deepEqual(Buffer.from(reusable), Buffer.from(frame));
 });
 
-test('Adaptive buffer thresholds optimize LAN/STUN vs TURN relay', () => {
+test('Adaptive buffer thresholds optimize LAN/STUN vs TURN relay and high-RTT mobile links', () => {
   const lan = protocol.getBufferThresholds('lan');
+  const lanSlow = protocol.getBufferThresholds('lan', 35 * 1024, 900);
+  const lanHighRtt = protocol.getBufferThresholds('lan', 0, 900);
   const stunInitial = protocol.getBufferThresholds('stun');
   const stunSlow = protocol.getBufferThresholds('stun', 500 * 1024);
-  const stunFast = protocol.getBufferThresholds('stun', 20 * 1024 * 1024);
+  const stunFast = protocol.getBufferThresholds('stun', 20 * 1024 * 1024, 20);
   const relayInitial = protocol.getBufferThresholds('relay');
   const relaySlow = protocol.getBufferThresholds('relay', 500 * 1024);
   const unknown = protocol.getBufferThresholds('unknown');
 
   assert.equal(lan.highWater, 8 * 1024 * 1024);
   assert.equal(lan.lowWater, 4 * 1024 * 1024);
+  assert.equal(lanSlow.highWater, 512 * 1024);
+  assert.equal(lanSlow.lowWater, 192 * 1024);
+  assert.equal(lanHighRtt.highWater, 1.5 * 1024 * 1024);
   assert.equal(stunInitial.highWater, 2 * 1024 * 1024);
-  assert.equal(stunSlow.highWater, 1024 * 1024);
+  assert.equal(stunSlow.highWater, 512 * 1024);
   assert.equal(stunFast.highWater, 8 * 1024 * 1024);
   assert.equal(relayInitial.highWater, 1.5 * 1024 * 1024);
-  assert.equal(relaySlow.highWater, 1024 * 1024);
+  assert.equal(relaySlow.highWater, 512 * 1024);
   assert.equal(unknown.highWater, 1.5 * 1024 * 1024);
+
+  // Adaptive wire chunk size keeps 256 KB on fast low-RTT links, drops to 64 KB on lossy high-RTT mobile
+  assert.equal(protocol.getAdaptiveChunkSize(262_144, 10 * 1024 * 1024, 15, 262_144), 262_144 - 72);
+  assert.equal(protocol.getAdaptiveChunkSize(262_144, 35 * 1024, 900, 262_144), 64 * 1024);
+  assert.equal(protocol.getAdaptiveChunkSize(262_144, 0, 500, 262_144), 64 * 1024);
+
   assert.equal(protocol.MSG.PROGRESS_ACK, 'progress-ack');
   assert.equal(protocol.DEFAULT_CHUNK_SIZE, 256 * 1024);
   assert.equal(protocol.MAX_CHUNK_SIZE, 1024 * 1024);

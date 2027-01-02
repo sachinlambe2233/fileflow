@@ -506,13 +506,25 @@
 
         const localType = local?.candidateType || '';
         const remoteType = remote?.candidateType || '';
+        const localAddr = String(local?.address || local?.ip || '').toLowerCase();
+        const remoteAddr = String(remote?.address || remote?.ip || '').toLowerCase();
+        const isPrivateAddr = (addr) => {
+          if (!addr) return false;
+          if (addr.endsWith('.local') || addr.startsWith('10.') || addr.startsWith('192.168.') || addr.startsWith('127.') || addr === '::1') return true;
+          if (addr.startsWith('fe80:') || addr.startsWith('fc') || addr.startsWith('fd')) return true;
+          const parts = addr.split('.').map(Number);
+          return parts.length === 4 && parts[0] === 172 && parts[1] >= 16 && parts[1] <= 31;
+        };
+        const bothPrivate = (!localAddr && !remoteAddr) || (isPrivateAddr(localAddr) && isPrivateAddr(remoteAddr));
+        const looksLikeLan = localType === 'host' && remoteType === 'host' && bothPrivate && (typeof rttMs !== 'number' || rttMs < 80);
+
         let type = 'direct';
         let label = 'Direct P2P';
 
         if (localType === 'relay' || remoteType === 'relay') {
           type = 'relay';
           label = 'Relayed (TURN)';
-        } else if (localType === 'host' && remoteType === 'host') {
+        } else if (looksLikeLan) {
           type = 'lan';
           label = 'Direct P2P (LAN)';
         } else {
@@ -521,17 +533,17 @@
         }
 
         this.lastRoute = { label, type, rttMs, localType, remoteType };
-        // Adapt SCTP buffer thresholds for LAN/direct WAN/TURN relay and live throughput
+        // Adapt SCTP buffer thresholds for LAN/direct WAN/TURN relay, RTT, and live throughput
         const activeSpeed = this.sendState?.emaSpeed || this.recvState?.emaSpeed || 0;
-        this._applyBufferThresholds(type, activeSpeed);
+        this._applyBufferThresholds(type, activeSpeed, rttMs);
         this._emit('onRouteStats', this.lastRoute);
       } catch {
         // ignore stats failures
       }
     }
 
-    _applyBufferThresholds(routeType, speedBps = 0) {
-      const next = P.getBufferThresholds(routeType, speedBps);
+    _applyBufferThresholds(routeType, speedBps = 0, rttMs = this.lastRoute?.rttMs ?? null) {
+      const next = P.getBufferThresholds(routeType, speedBps, rttMs);
       if (this.bufferHighWater === next.highWater && this.bufferLowWater === next.lowWater) return;
       this.bufferHighWater = next.highWater;
       this.bufferLowWater = next.lowWater;
@@ -545,7 +557,7 @@
     }
 
     async _waitForInFlightWindow(state) {
-      const maxInFlight = Math.max(1024 * 1024, this.bufferHighWater);
+      const maxInFlight = Math.max(512 * 1024, this.bufferHighWater);
       if (!state.remoteAckActive || state.sentBytes - state.remoteAckBytes < maxInFlight) return;
       await new Promise((resolve) => {
         let done = false;
@@ -785,7 +797,13 @@
                 await this._waitForInFlightWindow(state);
               }
 
-              const end = Math.min(slabOffset + chunkSize, slabBytes.byteLength);
+              const activeChunkSize = P.getAdaptiveChunkSize(
+                chunkSize,
+                state.emaSpeed,
+                this.lastRoute?.rttMs ?? null,
+                this.pc?.sctp?.maxMessageSize
+              );
+              const end = Math.min(slabOffset + activeChunkSize, slabBytes.byteLength);
               const chunkBytes = slabBytes.subarray(slabOffset, end);
               if (hasher) hasher.update(chunkBytes);
 
@@ -1593,8 +1611,8 @@
         state.emaSpeed = state.emaSpeed === 0 ? instantSpeed : state.emaSpeed * 0.65 + instantSpeed * 0.35;
         state.lastSampleTime = now;
         state.lastSampleBytes = transferred;
-        // Dynamically adapt SCTP buffer size to real link speed (prevents mobile bufferbloat)
-        this._applyBufferThresholds(this.lastRoute.type, state.emaSpeed);
+        // Dynamically adapt SCTP buffer size to real link speed and RTT (prevents mobile bufferbloat)
+        this._applyBufferThresholds(this.lastRoute.type, state.emaSpeed, this.lastRoute?.rttMs ?? null);
       }
 
       const speed = state.paused ? 0 : state.emaSpeed;

@@ -59,26 +59,44 @@
     return frame.buffer;
   }
 
-  function getBufferThresholds(routeType, speedBps = 0) {
+  function getBufferThresholds(routeType, speedBps = 0, rttMs = null) {
     const MB = 1024 * 1024;
-    if (routeType === 'lan') {
+    const KB = 1024;
+    const highRtt = typeof rttMs === 'number' && rttMs >= 200;
+    const mediumRtt = typeof rttMs === 'number' && rttMs >= 80;
+
+    // Speed- and RTT-aware backpressure prevents bufferbloat even on host-to-host IPv6 cellular links
+    if (speedBps > 0) {
+      if (speedBps >= 15 * MB && !highRtt) return { highWater: BUFFER_HIGH_WATER, lowWater: BUFFER_LOW_WATER };
+      if (speedBps >= 5 * MB && !highRtt) return { highWater: 4 * MB, lowWater: 2 * MB };
+      if (speedBps >= 1.5 * MB) return { highWater: WAN_BUFFER_HIGH_WATER, lowWater: WAN_BUFFER_LOW_WATER };
+      if (speedBps >= 512 * KB) return { highWater: SLOW_BUFFER_HIGH_WATER, lowWater: SLOW_BUFFER_LOW_WATER };
+      return { highWater: 512 * KB, lowWater: 192 * KB };
+    }
+
+    if (routeType === 'lan' && !mediumRtt) {
       return { highWater: BUFFER_HIGH_WATER, lowWater: BUFFER_LOW_WATER };
     }
-    if (routeType === 'relay') {
-      if (speedBps >= 5 * MB) return { highWater: 4 * MB, lowWater: 2 * MB };
-      if (speedBps >= 1.5 * MB) return { highWater: WAN_BUFFER_HIGH_WATER, lowWater: WAN_BUFFER_LOW_WATER };
-      if (speedBps > 0) return { highWater: SLOW_BUFFER_HIGH_WATER, lowWater: SLOW_BUFFER_LOW_WATER };
+    if (routeType === 'relay' || highRtt) {
       return { highWater: RELAY_BUFFER_HIGH_WATER, lowWater: RELAY_BUFFER_LOW_WATER };
     }
     if (routeType === 'stun') {
-      if (speedBps >= 15 * MB) return { highWater: BUFFER_HIGH_WATER, lowWater: BUFFER_LOW_WATER };
-      if (speedBps >= 5 * MB) return { highWater: 4 * MB, lowWater: 2 * MB };
-      if (speedBps >= 1.5 * MB) return { highWater: WAN_BUFFER_HIGH_WATER, lowWater: WAN_BUFFER_LOW_WATER };
-      if (speedBps > 0) return { highWater: SLOW_BUFFER_HIGH_WATER, lowWater: SLOW_BUFFER_LOW_WATER };
       return { highWater: WAN_BUFFER_HIGH_WATER, lowWater: WAN_BUFFER_LOW_WATER };
     }
     // Conservative start before ICE route stats arrive — prevents dumping MBs into slow mobile links
     return { highWater: RELAY_BUFFER_HIGH_WATER, lowWater: RELAY_BUFFER_LOW_WATER };
+  }
+
+  function getAdaptiveChunkSize(requestedChunkSize, speedBps = 0, rttMs = null, peerMaxMessageSize = null) {
+    const base = clampChunkSize(requestedChunkSize, peerMaxMessageSize);
+    const highRtt = typeof rttMs === 'number' && rttMs >= 200;
+    const slowSpeed = speedBps > 0 && speedBps < 512 * 1024;
+    // Drop wire message size to 64 KB on congested/high-RTT cellular links so SCTP recovers 4x faster
+    // from packet loss, while keeping the user's requested 256 KB setting intact for fast links.
+    if ((highRtt || slowSpeed) && base > 64 * 1024) {
+      return clampChunkSize(64 * 1024, peerMaxMessageSize);
+    }
+    return base;
   }
 
   function decodeChunkFrame(arrayBuffer) {
@@ -117,6 +135,7 @@
     encodeChunkFrame,
     decodeChunkFrame,
     clampChunkSize,
+    getAdaptiveChunkSize,
     getBufferThresholds,
   };
 });
