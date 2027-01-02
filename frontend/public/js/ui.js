@@ -590,9 +590,9 @@
                           <label for="chunkSizeSelect" class="text-muted" style="font-size:0.8rem;">Chunk size:</label>
                           <select id="chunkSizeSelect" class="select mono">
                             <option value="16384" ${state.chunkSize === 16384 ? 'selected' : ''}>16 KB</option>
-                            <option value="65536" ${state.chunkSize === 65536 ? 'selected' : ''}>64 KB (Default)</option>
+                            <option value="65536" ${state.chunkSize === 65536 ? 'selected' : ''}>64 KB</option>
                             <option value="131072" ${state.chunkSize === 131072 ? 'selected' : ''}>128 KB</option>
-                            <option value="262144" ${state.chunkSize === 262144 ? 'selected' : ''}>256 KB</option>
+                            <option value="262144" ${state.chunkSize === 262144 ? 'selected' : ''}>256 KB (Fastest · Auto)</option>
                           </select>
                           <button type="button" class="btn btn-ghost btn-sm" id="btnClearQueue">Clear</button>
                         </div>

@@ -71,44 +71,62 @@
 
     _compress(block, offset) {
       const w = this.w;
-      for (let i = 0; i < 16; i += 1) {
-        const j = offset + i * 4;
-        w[i] = ((block[j] << 24) | (block[j + 1] << 16) | (block[j + 2] << 8) | block[j + 3]) >>> 0;
-      }
-      for (let i = 16; i < 64; i += 1) {
-        const x = w[i - 15];
-        const y = w[i - 2];
-        const s0 = (((x >>> 7) | (x << 25)) ^ ((x >>> 18) | (x << 14)) ^ (x >>> 3)) >>> 0;
-        const s1 = (((y >>> 17) | (y << 15)) ^ ((y >>> 19) | (y << 13)) ^ (y >>> 10)) >>> 0;
-        w[i] = (w[i - 16] + s0 + w[i - 7] + s1) >>> 0;
-      }
-
       const h = this.h;
-      let a = h[0];
-      let b = h[1];
-      let c = h[2];
-      let d = h[3];
-      let e = h[4];
-      let f = h[5];
-      let g = h[6];
-      let hh = h[7];
+      let a = h[0] | 0;
+      let b = h[1] | 0;
+      let c = h[2] | 0;
+      let d = h[3] | 0;
+      let e = h[4] | 0;
+      let f = h[5] | 0;
+      let g = h[6] | 0;
+      let hh = h[7] | 0;
 
-      for (let i = 0; i < 64; i += 1) {
-        const S1 = (((e >>> 6) | (e << 26)) ^ ((e >>> 11) | (e << 21)) ^ ((e >>> 25) | (e << 7))) >>> 0;
-        const ch = ((e & f) ^ (~e & g)) >>> 0;
-        const temp1 = (hh + S1 + ch + K[i] + w[i]) >>> 0;
-        const S0 = (((a >>> 2) | (a << 30)) ^ ((a >>> 13) | (a << 19)) ^ ((a >>> 22) | (a << 10))) >>> 0;
-        const maj = ((a & b) ^ (a & c) ^ (b & c)) >>> 0;
-        const temp2 = (S0 + maj) >>> 0;
+      // Rounds 0..15: load big-endian words and compress in a single pass using int32 ops
+      // (avoids uint32 HeapNumber boxing in V8 / JavaScriptCore).
+      for (let i = 0; i < 16; i += 1) {
+        const j = offset + (i << 2);
+        const wi = (block[j] << 24) | (block[j + 1] << 16) | (block[j + 2] << 8) | block[j + 3];
+        w[i] = wi;
+
+        const S1 = ((e >>> 6) | (e << 26)) ^ ((e >>> 11) | (e << 21)) ^ ((e >>> 25) | (e << 7));
+        const ch = (e & f) ^ (~e & g);
+        const temp1 = (hh + S1 + ch + (K[i] | 0) + wi) | 0;
+        const S0 = ((a >>> 2) | (a << 30)) ^ ((a >>> 13) | (a << 19)) ^ ((a >>> 22) | (a << 10));
+        const maj = (a & b) ^ (a & c) ^ (b & c);
 
         hh = g;
         g = f;
         f = e;
-        e = (d + temp1) >>> 0;
+        e = (d + temp1) | 0;
         d = c;
         c = b;
         b = a;
-        a = (temp1 + temp2) >>> 0;
+        a = (temp1 + ((S0 + maj) | 0)) | 0;
+      }
+
+      // Rounds 16..63: fused message schedule expansion + compression (int32 fast path).
+      for (let i = 16; i < 64; i += 1) {
+        const x = w[i - 15];
+        const y = w[i - 2];
+        const s0 = ((x >>> 7) | (x << 25)) ^ ((x >>> 18) | (x << 14)) ^ (x >>> 3);
+        const s1 = ((y >>> 17) | (y << 15)) ^ ((y >>> 19) | (y << 13)) ^ (y >>> 10);
+        const wi = (w[i - 16] + s0 + w[i - 7] + s1) | 0;
+        w[i] = wi;
+
+        const S1 = ((e >>> 6) | (e << 26)) ^ ((e >>> 11) | (e << 21)) ^ ((e >>> 25) | (e << 7));
+        const ch = (e & f) ^ (~e & g);
+        const temp1 = (hh + S1 + ch + (K[i] | 0) + wi) | 0;
+        const S0 = ((a >>> 2) | (a << 30)) ^ ((a >>> 13) | (a << 19)) ^ ((a >>> 22) | (a << 10));
+        const maj = (a & b) ^ (a & c) ^ (b & c);
+
+        hh = g;
+        g = f;
+        f = e;
+        e = (d + temp1) | 0;
+        d = c;
+        c = b;
+        b = a;
+        a = (temp1 + ((S0 + maj) | 0)) | 0;
       }
 
       h[0] = (h[0] + a) >>> 0;

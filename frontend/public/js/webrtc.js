@@ -21,7 +21,21 @@
   const { StreamingSHA256 } = root.FileFlowSHA256;
 
   const OPFS_THRESHOLD_BYTES = 20 * 1024 * 1024; // stream to OPFS for files >= 20 MB when supported
+  const NATIVE_HASH_MAX_BYTES = 32 * 1024 * 1024; // use hardware-accelerated SubtleCrypto SHA-256 up to 32 MB (HTTPS/localhost)
   const PROGRESS_THROTTLE_MS = 100;
+
+  function hasSubtleSha256() {
+    return typeof root.crypto !== 'undefined' && root.crypto.subtle && typeof root.crypto.subtle.digest === 'function';
+  }
+
+  function bytesToHex(buf) {
+    const view = new Uint8Array(buf);
+    let hex = '';
+    for (let i = 0; i < view.length; i += 1) {
+      hex += view[i].toString(16).padStart(2, '0');
+    }
+    return hex;
+  }
 
   class FileFlowTransferEngine {
     constructor({ socket, role, iceConfig, chunkSize, callbacks = {} }) {
@@ -68,6 +82,10 @@
       this.socket.on('rtc:answer', this._boundOnAnswer);
       this.socket.on('rtc:ice-candidate', this._boundOnIce);
       this.socket.on('rtc:request-offer', this._boundOnRequestOffer);
+
+      const initialThresholds = P.getBufferThresholds('unknown');
+      this.bufferHighWater = initialThresholds.highWater;
+      this.bufferLowWater = initialThresholds.lowWater;
     }
 
     _emit(name, payload) {
@@ -85,7 +103,7 @@
 
       this.pc = new RTCPeerConnection({
         iceServers: this.iceConfig.iceServers || [],
-        iceCandidatePoolSize: this.iceConfig.iceCandidatePoolSize || 4,
+        iceCandidatePoolSize: this.iceConfig.iceCandidatePoolSize || 10,
       });
       this.remoteDescriptionSet = false;
       this.pendingIceCandidates = [];
@@ -252,7 +270,7 @@
     _attachDataChannel(channel) {
       this.dc = channel;
       this.dc.binaryType = 'arraybuffer';
-      this.dc.bufferedAmountLowThreshold = P.BUFFER_LOW_WATER;
+      this.dc.bufferedAmountLowThreshold = this.bufferLowWater;
 
       this.dc.onopen = () => {
         this.channelReady = true;
@@ -356,6 +374,17 @@
         }
 
         this.lastRoute = { label, type, rttMs, localType, remoteType };
+        // Adapt SCTP buffer thresholds for LAN/direct WAN (high throughput) vs TURN relay (lower bloat)
+        const nextThresholds = P.getBufferThresholds(type);
+        this.bufferHighWater = nextThresholds.highWater;
+        this.bufferLowWater = nextThresholds.lowWater;
+        if (this.dc && this.dc.readyState === 'open') {
+          try {
+            this.dc.bufferedAmountLowThreshold = this.bufferLowWater;
+          } catch {
+            // ignore unsupported runtime updates
+          }
+        }
         this._emit('onRouteStats', this.lastRoute);
       } catch {
         // ignore stats failures
@@ -374,25 +403,27 @@
       if (!dc || dc.readyState !== 'open') {
         throw new Error('Data channel closed while waiting for buffer drain.');
       }
-      if (dc.bufferedAmount < P.BUFFER_HIGH_WATER) return;
+      if (dc.bufferedAmount < this.bufferHighWater) return;
 
       await new Promise((resolve, reject) => {
         let done = false;
+        let pollTimer = null;
         const finish = (err) => {
           if (done) return;
           done = true;
           dc.removeEventListener('bufferedamountlow', onLow);
           dc.removeEventListener('close', onClose);
-          clearTimeout(fallback);
+          if (pollTimer) clearInterval(pollTimer);
           if (err) reject(err);
           else resolve();
         };
         const onLow = () => finish();
         const onClose = () => finish(new Error('Connection closed during transfer.'));
-        const fallback = setTimeout(() => {
+        // Short fallback poll avoids 400ms stalls if a mobile browser drops a bufferedamountlow edge
+        pollTimer = setInterval(() => {
           if (dc.readyState !== 'open') finish(new Error('Connection closed during transfer.'));
-          else finish();
-        }, 400);
+          else if (dc.bufferedAmount <= this.bufferLowWater) finish();
+        }, 25);
 
         dc.addEventListener('bufferedamountlow', onLow);
         dc.addEventListener('close', onClose);
@@ -496,7 +527,15 @@
 
           item.status = 'sending';
           const chunkSize = P.clampChunkSize(this.chunkSize, this.pc?.sctp?.maxMessageSize);
-          const hasher = new StreamingSHA256();
+          const slabSize = Math.max(chunkSize, P.READ_SLAB_BYTES || 4 * 1024 * 1024);
+          const canSingleSlabNativeHash =
+            hasSubtleSha256() && item.size > 0 && item.size <= slabSize;
+          const hasher = canSingleSlabNativeHash ? null : new StreamingSHA256();
+          let nativeHashPromise = null;
+
+          // Reusable binary frame buffer eliminates per-chunk GC allocations
+          const reusableFrame = new Uint8Array(P.HEADER_BYTES + chunkSize);
+          const reusableView = new DataView(reusableFrame.buffer);
 
           this._sendControl({
             t: P.MSG.FILE_START,
@@ -509,52 +548,83 @@
             chunkSize,
           });
 
+          const readSlab = (start, length) =>
+            item.file.slice(start, Math.min(start + length, item.size)).arrayBuffer();
+
           let offset = 0;
           let seq = 0;
+          let nextSlabPromise = item.size > 0 ? readSlab(0, slabSize) : null;
+          if (nextSlabPromise) nextSlabPromise.catch(() => {});
 
           while (offset < item.size) {
             if (state.cancelled) throw new Error('Transfer cancelled.');
 
-            if (state.paused) {
-              item.status = 'paused';
-              this._emitProgress('sender', state, item, true);
-              await new Promise((resolve) => {
-                state.pauseResolver = resolve;
-              });
-              state.pauseResolver = null;
-              if (state.cancelled) throw new Error('Transfer cancelled.');
-              item.status = 'sending';
-              state.lastSampleTime = performance.now();
-              state.lastSampleBytes = state.sentBytes;
-            }
-
-            if (this.dc.bufferedAmount >= P.BUFFER_HIGH_WATER) {
-              await this._waitForBufferDrain();
-            }
-
-            const slice = item.file.slice(offset, offset + chunkSize);
-            let chunkBuf;
+            let slabBuf;
             try {
-              chunkBuf = await slice.arrayBuffer();
+              slabBuf = await nextSlabPromise;
             } catch {
               throw new Error(`Could not read "${item.name}". File access may have been denied or the file changed.`);
             }
 
-            const bytes = new Uint8Array(chunkBuf);
-            hasher.update(bytes);
+            const slabEnd = offset + slabBuf.byteLength;
+            // Prefetch next slab in parallel while streaming current slab over WebRTC
+            if (slabEnd < item.size) {
+              nextSlabPromise = readSlab(slabEnd, slabSize);
+              nextSlabPromise.catch(() => {});
+            } else {
+              nextSlabPromise = null;
+            }
 
-            const frame = P.encodeChunkFrame(item.index, seq, bytes);
-            this.dc.send(frame);
+            if (canSingleSlabNativeHash && !nativeHashPromise) {
+              // Hardware-accelerated SHA-256 runs off the JS loop with zero extra disk read
+              nativeHashPromise = root.crypto.subtle.digest('SHA-256', slabBuf).then(bytesToHex);
+            }
 
-            offset += bytes.byteLength;
-            seq += 1;
-            item.sentBytes = offset;
-            state.sentBytes += bytes.byteLength;
+            const slabBytes = new Uint8Array(slabBuf);
+            let slabOffset = 0;
 
-            this._emitProgress('sender', state, item, false);
+            while (slabOffset < slabBytes.byteLength) {
+              if (state.cancelled) throw new Error('Transfer cancelled.');
+
+              if (state.paused) {
+                item.status = 'paused';
+                this._emitProgress('sender', state, item, true);
+                await new Promise((resolve) => {
+                  state.pauseResolver = resolve;
+                });
+                state.pauseResolver = null;
+                if (state.cancelled) throw new Error('Transfer cancelled.');
+                item.status = 'sending';
+                state.lastSampleTime = performance.now();
+                state.lastSampleBytes = state.sentBytes;
+              }
+
+              if (this.dc.bufferedAmount >= this.bufferHighWater) {
+                await this._waitForBufferDrain();
+              }
+
+              const end = Math.min(slabOffset + chunkSize, slabBytes.byteLength);
+              const chunkBytes = slabBytes.subarray(slabOffset, end);
+              if (hasher) hasher.update(chunkBytes);
+
+              const frameLen = P.writeChunkFrame(reusableFrame, reusableView, item.index, seq, chunkBytes);
+              const toSend =
+                frameLen === reusableFrame.byteLength ? reusableFrame : reusableFrame.slice(0, frameLen);
+              // Per W3C WebRTC spec, send() synchronously copies bytes into SCTP queue before returning
+              this.dc.send(toSend);
+
+              const sentLen = chunkBytes.byteLength;
+              slabOffset = end;
+              offset += sentLen;
+              seq += 1;
+              item.sentBytes = offset;
+              state.sentBytes += sentLen;
+
+              this._emitProgress('sender', state, item, false);
+            }
           }
 
-          const sha256 = hasher.digestHex();
+          const sha256 = nativeHashPromise ? await nativeHashPromise : hasher ? hasher.digestHex() : new StreamingSHA256().digestHex();
           item.sha256 = sha256;
 
           // Wait for receiver ACK & SHA-256 verification before marking file done
@@ -1000,18 +1070,41 @@
         }
       }
 
+      const useNativeHash =
+        storageMode === 'memory' && hasSubtleSha256() && item.size > 0 && item.size <= NATIVE_HASH_MAX_BYTES;
+      const batchCap = P.OPFS_WRITE_BATCH_BYTES || 2 * 1024 * 1024;
+
       state.currentFile = {
         item,
         expectedSeq: 0,
-        hasher: new StreamingSHA256(),
+        hasher: useNativeHash ? null : new StreamingSHA256(),
+        useNativeHash,
         chunks: storageMode === 'memory' ? [] : null,
         writable,
         opfsHandle,
         opfsName,
         storageMode,
+        writeBatch: storageMode === 'opfs' ? new Uint8Array(batchCap) : null,
+        writeBatchLen: 0,
         bytesReceived: 0,
       };
       this._emitProgress('receiver', state, item, true);
+    }
+
+    _flushOpfsBatch(state, current) {
+      if (!current.writable || current.writeBatchLen === 0) return;
+      const batch = current.writeBatch.subarray(0, current.writeBatchLen);
+      current.writeBatch = new Uint8Array(current.writeBatch.byteLength);
+      current.writeBatchLen = 0;
+      state.writerChain = state.writerChain
+        .then(() => {
+          if (!state.cancelled && current.writable) {
+            return current.writable.write(batch);
+          }
+        })
+        .catch((err) => {
+          this._failReceive(state, `Storage write failed: ${err.message}`);
+        });
     }
 
     _handleBinaryChunk(arrayBuffer) {
@@ -1033,33 +1126,43 @@
         this._failReceive(state, `Chunk sequence error on "${current.item.name}" (expected #${current.expectedSeq}, got #${decoded.chunkSeq}).`);
         return;
       }
-      if (current.bytesReceived + decoded.payload.byteLength > current.item.size) {
+      const chunkBytes = decoded.payload;
+      if (current.bytesReceived + chunkBytes.byteLength > current.item.size) {
         this._failReceive(state, `Received more data than declared for "${current.item.name}". Transfer aborted for safety.`);
         return;
       }
 
-      // Copy payload bytes cleanly because ArrayBuffer view must be retained or hashed safely
-      const chunkBytes = new Uint8Array(decoded.payload.byteLength);
-      chunkBytes.set(decoded.payload);
-
-      // Update incremental SHA-256 hash immediately in order
-      current.hasher.update(chunkBytes);
+      // Zero-copy view over event.data (freshly owned ArrayBuffer per message)
+      if (current.hasher) {
+        current.hasher.update(chunkBytes);
+      }
       current.bytesReceived += chunkBytes.byteLength;
       current.item.receivedBytes = current.bytesReceived;
       state.receivedBytes += chunkBytes.byteLength;
       current.expectedSeq += 1;
 
       if (current.storageMode === 'opfs' && current.writable) {
-        // Queue async disk writes sequentially so chunks never reorder or race
-        state.writerChain = state.writerChain
-          .then(() => {
-            if (!state.cancelled && current.writable) {
-              return current.writable.write(chunkBytes);
-            }
-          })
-          .catch((err) => {
-            this._failReceive(state, `Storage write failed: ${err.message}`);
-          });
+        // Coalesce incoming chunks into 2 MB write batches to cut async OPFS IPC calls by ~8x-32x
+        const batch = current.writeBatch;
+        if (chunkBytes.byteLength >= batch.byteLength) {
+          this._flushOpfsBatch(state, current);
+          const direct = chunkBytes;
+          state.writerChain = state.writerChain
+            .then(() => {
+              if (!state.cancelled && current.writable) {
+                return current.writable.write(direct);
+              }
+            })
+            .catch((err) => {
+              this._failReceive(state, `Storage write failed: ${err.message}`);
+            });
+        } else {
+          if (current.writeBatchLen + chunkBytes.byteLength > batch.byteLength) {
+            this._flushOpfsBatch(state, current);
+          }
+          current.writeBatch.set(chunkBytes, current.writeBatchLen);
+          current.writeBatchLen += chunkBytes.byteLength;
+        }
       } else {
         current.chunks.push(chunkBytes);
       }
@@ -1073,13 +1176,12 @@
       const current = state.currentFile;
 
       try {
-        // Ensure all queued OPFS disk writes have finished
+        // Flush any buffered OPFS bytes and wait for all queued disk writes
+        if (current.storageMode === 'opfs' && current.writable) {
+          this._flushOpfsBatch(state, current);
+          current.writeBatch = null;
+        }
         await state.writerChain;
-
-        const computedSha = current.hasher.digestHex();
-        const shaMatches = Boolean(msg.sha256 && computedSha === msg.sha256);
-        const sizeMatches = current.bytesReceived === current.item.size;
-        const ok = shaMatches && sizeMatches;
 
         let fileBlob = null;
         if (current.storageMode === 'opfs' && current.writable && current.opfsHandle) {
@@ -1088,8 +1190,24 @@
           fileBlob = await current.opfsHandle.getFile();
         } else {
           fileBlob = new Blob(current.chunks || [], { type: current.item.type });
-          current.chunks = null;
+          current.writeBatch = null;
+      current.writeBatchLen = 0;
+      current.chunks = null;
         }
+
+        let computedSha;
+        if (current.useNativeHash && hasSubtleSha256()) {
+          const fullBuf = await fileBlob.arrayBuffer();
+          computedSha = bytesToHex(await root.crypto.subtle.digest('SHA-256', fullBuf));
+        } else if (current.hasher) {
+          computedSha = current.hasher.digestHex();
+        } else {
+          computedSha = new StreamingSHA256().digestHex();
+        }
+
+        const shaMatches = Boolean(msg.sha256 && computedSha === msg.sha256);
+        const sizeMatches = current.bytesReceived === current.item.size;
+        const ok = shaMatches && sizeMatches;
 
         current.item.sha256 = computedSha;
         current.item.verified = ok;
@@ -1138,6 +1256,8 @@
       } catch {
         // ignore cleanup error
       }
+      current.writeBatch = null;
+      current.writeBatchLen = 0;
       current.chunks = null;
     }
 

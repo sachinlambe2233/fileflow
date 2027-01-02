@@ -16,10 +16,14 @@
 
   const HEADER_BYTES = 8;
   const MIN_CHUNK_SIZE = 16 * 1024;
-  const DEFAULT_CHUNK_SIZE = 64 * 1024;
+  const DEFAULT_CHUNK_SIZE = 256 * 1024; // Auto-clamped to peer sctp.maxMessageSize on channel open
   const MAX_CHUNK_SIZE = 256 * 1024;
-  const BUFFER_HIGH_WATER = 4 * 1024 * 1024; // 4 MB backpressure pause threshold
-  const BUFFER_LOW_WATER = 1 * 1024 * 1024; // 1 MB resume threshold
+  const BUFFER_HIGH_WATER = 8 * 1024 * 1024; // 8 MB high-water keeps LAN & high-RTT WAN saturated
+  const BUFFER_LOW_WATER = 4 * 1024 * 1024; // 4 MB resume threshold prevents SCTP pipe starvation
+  const RELAY_BUFFER_HIGH_WATER = 4 * 1024 * 1024; // 4 MB avoids excessive TURN bufferbloat
+  const RELAY_BUFFER_LOW_WATER = 2 * 1024 * 1024; // 2 MB resume threshold for TURN relays
+  const READ_SLAB_BYTES = 4 * 1024 * 1024; // 4 MB read-ahead slab (64x fewer disk IPCs vs 64 KB)
+  const OPFS_WRITE_BATCH_BYTES = 2 * 1024 * 1024; // 2 MB batched OPFS writes (32x fewer disk IPCs)
 
   const MSG = Object.freeze({
     TRANSFER_OFFER: 'transfer-offer',
@@ -36,14 +40,25 @@
     PONG: 'pong',
   });
 
+  function writeChunkFrame(targetBytes, targetView, fileIndex, chunkSeq, chunkBytes) {
+    targetView.setUint32(0, fileIndex >>> 0, false);
+    targetView.setUint32(4, chunkSeq >>> 0, false);
+    targetBytes.set(chunkBytes, HEADER_BYTES);
+    return HEADER_BYTES + chunkBytes.byteLength;
+  }
+
   function encodeChunkFrame(fileIndex, chunkSeq, chunkBytes) {
     const payload = chunkBytes instanceof Uint8Array ? chunkBytes : new Uint8Array(chunkBytes);
     const frame = new Uint8Array(HEADER_BYTES + payload.byteLength);
-    const view = new DataView(frame.buffer);
-    view.setUint32(0, fileIndex >>> 0, false);
-    view.setUint32(4, chunkSeq >>> 0, false);
-    frame.set(payload, HEADER_BYTES);
+    writeChunkFrame(frame, new DataView(frame.buffer), fileIndex, chunkSeq, payload);
     return frame.buffer;
+  }
+
+  function getBufferThresholds(routeType) {
+    if (routeType === 'relay') {
+      return { highWater: RELAY_BUFFER_HIGH_WATER, lowWater: RELAY_BUFFER_LOW_WATER };
+    }
+    return { highWater: BUFFER_HIGH_WATER, lowWater: BUFFER_LOW_WATER };
   }
 
   function decodeChunkFrame(arrayBuffer) {
@@ -73,9 +88,15 @@
     MAX_CHUNK_SIZE,
     BUFFER_HIGH_WATER,
     BUFFER_LOW_WATER,
+    RELAY_BUFFER_HIGH_WATER,
+    RELAY_BUFFER_LOW_WATER,
+    READ_SLAB_BYTES,
+    OPFS_WRITE_BATCH_BYTES,
     MSG,
+    writeChunkFrame,
     encodeChunkFrame,
     decodeChunkFrame,
     clampChunkSize,
+    getBufferThresholds,
   };
 });

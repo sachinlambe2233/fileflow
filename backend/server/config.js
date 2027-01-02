@@ -98,7 +98,7 @@ const allowedOrigins = new Set([
 ]);
 
 const stunUrls = parseCsvEnv(
-  process.env.STUN_URLS || 'stun:stun.l.google.com:19302,stun:stun1.l.google.com:19302'
+  process.env.STUN_URLS || 'stun:stun.l.google.com:19302,stun:stun1.l.google.com:19302,stun:stun.cloudflare.com:3478'
 );
 const turnUrls = parseCsvEnv(process.env.TURN_URLS);
 const turnUsername = process.env.TURN_USERNAME || '';
@@ -131,7 +131,7 @@ const config = {
   rateLimitApiMax: parseIntEnv(process.env.RATE_LIMIT_API_MAX, 60, 5, 1000),
   rateLimitSessionCreateMax: parseIntEnv(process.env.RATE_LIMIT_SESSION_CREATE_MAX, 20, 2, 200),
   rateLimitSocketEventsMax: parseIntEnv(process.env.RATE_LIMIT_SOCKET_EVENTS_MAX, 240, 20, 2000),
-  defaultChunkSize: parseIntEnv(process.env.DEFAULT_CHUNK_SIZE, 65_536, 16_384, 262_144),
+  defaultChunkSize: parseIntEnv(process.env.DEFAULT_CHUNK_SIZE, 262_144, 16_384, 262_144),
   maxSessions: parseIntEnv(process.env.MAX_ACTIVE_SESSIONS, 5000, 50, 50_000),
   stunUrls,
   turnUrls,
@@ -175,7 +175,7 @@ const config = {
     return {
       iceServers,
       turnConfigured: turnActive,
-      iceCandidatePoolSize: 4,
+      iceCandidatePoolSize: 10,
     };
   },
   /**

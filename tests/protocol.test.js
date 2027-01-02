@@ -51,6 +51,25 @@ test('Binary chunk frame encode/decode round-trip preserves header and payload b
   assert.equal(decoded.fileIndex, 7);
   assert.equal(decoded.chunkSeq, 42);
   assert.deepEqual(Buffer.from(decoded.payload), payload);
+
+  // Reusable-buffer writeChunkFrame fast path produces identical wire bytes
+  const reusable = new Uint8Array(protocol.HEADER_BYTES + payload.byteLength);
+  const reusableView = new DataView(reusable.buffer);
+  const written = protocol.writeChunkFrame(reusable, reusableView, 7, 42, payload);
+  assert.equal(written, frame.byteLength);
+  assert.deepEqual(Buffer.from(reusable), Buffer.from(frame));
+});
+
+test('Adaptive buffer thresholds optimize LAN/STUN vs TURN relay', () => {
+  const lan = protocol.getBufferThresholds('lan');
+  const stun = protocol.getBufferThresholds('stun');
+  const relay = protocol.getBufferThresholds('relay');
+  assert.equal(lan.highWater, 8 * 1024 * 1024);
+  assert.equal(lan.lowWater, 4 * 1024 * 1024);
+  assert.equal(stun.highWater, 8 * 1024 * 1024);
+  assert.equal(relay.highWater, 4 * 1024 * 1024);
+  assert.equal(relay.lowWater, 2 * 1024 * 1024);
+  assert.equal(protocol.DEFAULT_CHUNK_SIZE, 256 * 1024);
 });
 
 test('clampChunkSize respects bounds and peer sctp maxMessageSize', () => {
