@@ -18,10 +18,14 @@
   const MIN_CHUNK_SIZE = 16 * 1024;
   const DEFAULT_CHUNK_SIZE = 256 * 1024; // 256 KB default (max supported by Chromium SCTP)
   const MAX_CHUNK_SIZE = 1024 * 1024; // Up to 1 MB when peer sctp.maxMessageSize allows (auto-clamped)
-  const BUFFER_HIGH_WATER = 12 * 1024 * 1024; // 12 MB high-water (stays 4 MB below Chromium 16 MB cap)
-  const BUFFER_LOW_WATER = 6 * 1024 * 1024; // 6 MB resume threshold keeps LAN & WAN pipe saturated
-  const RELAY_BUFFER_HIGH_WATER = 6 * 1024 * 1024; // 6 MB high-water for TURN relays
-  const RELAY_BUFFER_LOW_WATER = 3 * 1024 * 1024; // 3 MB resume threshold for TURN relays
+  const BUFFER_HIGH_WATER = 8 * 1024 * 1024; // 8 MB high-water for fast LAN / >=15 MB/s direct links
+  const BUFFER_LOW_WATER = 4 * 1024 * 1024; // 4 MB resume threshold for fast LAN
+  const WAN_BUFFER_HIGH_WATER = 2 * 1024 * 1024; // 2 MB initial high-water for direct cross-network (STUN)
+  const WAN_BUFFER_LOW_WATER = 768 * 1024; // 768 KB resume threshold for direct cross-network
+  const RELAY_BUFFER_HIGH_WATER = 1.5 * 1024 * 1024; // 1.5 MB initial high-water for TURN relays
+  const RELAY_BUFFER_LOW_WATER = 512 * 1024; // 512 KB resume threshold for TURN relays
+  const SLOW_BUFFER_HIGH_WATER = 1024 * 1024; // 1 MB tight cap avoids bufferbloat on slow mobile links
+  const SLOW_BUFFER_LOW_WATER = 384 * 1024; // 384 KB resume threshold on slow links
   const READ_SLAB_BYTES = 8 * 1024 * 1024; // 8 MB read-ahead slab (128 disk reads per GB)
   const OPFS_WRITE_BATCH_BYTES = 2 * 1024 * 1024; // 2 MB batched OPFS writes (32x fewer disk IPCs)
 
@@ -32,6 +36,7 @@
     FILE_START: 'file-start',
     FILE_END: 'file-end',
     FILE_ACK: 'file-ack',
+    PROGRESS_ACK: 'progress-ack',
     TRANSFER_PAUSE: 'transfer-pause',
     TRANSFER_RESUME: 'transfer-resume',
     TRANSFER_CANCEL: 'transfer-cancel',
@@ -54,11 +59,26 @@
     return frame.buffer;
   }
 
-  function getBufferThresholds(routeType) {
+  function getBufferThresholds(routeType, speedBps = 0) {
+    const MB = 1024 * 1024;
+    if (routeType === 'lan') {
+      return { highWater: BUFFER_HIGH_WATER, lowWater: BUFFER_LOW_WATER };
+    }
     if (routeType === 'relay') {
+      if (speedBps >= 5 * MB) return { highWater: 4 * MB, lowWater: 2 * MB };
+      if (speedBps >= 1.5 * MB) return { highWater: WAN_BUFFER_HIGH_WATER, lowWater: WAN_BUFFER_LOW_WATER };
+      if (speedBps > 0) return { highWater: SLOW_BUFFER_HIGH_WATER, lowWater: SLOW_BUFFER_LOW_WATER };
       return { highWater: RELAY_BUFFER_HIGH_WATER, lowWater: RELAY_BUFFER_LOW_WATER };
     }
-    return { highWater: BUFFER_HIGH_WATER, lowWater: BUFFER_LOW_WATER };
+    if (routeType === 'stun') {
+      if (speedBps >= 15 * MB) return { highWater: BUFFER_HIGH_WATER, lowWater: BUFFER_LOW_WATER };
+      if (speedBps >= 5 * MB) return { highWater: 4 * MB, lowWater: 2 * MB };
+      if (speedBps >= 1.5 * MB) return { highWater: WAN_BUFFER_HIGH_WATER, lowWater: WAN_BUFFER_LOW_WATER };
+      if (speedBps > 0) return { highWater: SLOW_BUFFER_HIGH_WATER, lowWater: SLOW_BUFFER_LOW_WATER };
+      return { highWater: WAN_BUFFER_HIGH_WATER, lowWater: WAN_BUFFER_LOW_WATER };
+    }
+    // Conservative start before ICE route stats arrive — prevents dumping MBs into slow mobile links
+    return { highWater: RELAY_BUFFER_HIGH_WATER, lowWater: RELAY_BUFFER_LOW_WATER };
   }
 
   function decodeChunkFrame(arrayBuffer) {

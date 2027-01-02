@@ -62,13 +62,22 @@ test('Binary chunk frame encode/decode round-trip preserves header and payload b
 
 test('Adaptive buffer thresholds optimize LAN/STUN vs TURN relay', () => {
   const lan = protocol.getBufferThresholds('lan');
-  const stun = protocol.getBufferThresholds('stun');
-  const relay = protocol.getBufferThresholds('relay');
-  assert.equal(lan.highWater, 12 * 1024 * 1024);
-  assert.equal(lan.lowWater, 6 * 1024 * 1024);
-  assert.equal(stun.highWater, 12 * 1024 * 1024);
-  assert.equal(relay.highWater, 6 * 1024 * 1024);
-  assert.equal(relay.lowWater, 3 * 1024 * 1024);
+  const stunInitial = protocol.getBufferThresholds('stun');
+  const stunSlow = protocol.getBufferThresholds('stun', 500 * 1024);
+  const stunFast = protocol.getBufferThresholds('stun', 20 * 1024 * 1024);
+  const relayInitial = protocol.getBufferThresholds('relay');
+  const relaySlow = protocol.getBufferThresholds('relay', 500 * 1024);
+  const unknown = protocol.getBufferThresholds('unknown');
+
+  assert.equal(lan.highWater, 8 * 1024 * 1024);
+  assert.equal(lan.lowWater, 4 * 1024 * 1024);
+  assert.equal(stunInitial.highWater, 2 * 1024 * 1024);
+  assert.equal(stunSlow.highWater, 1024 * 1024);
+  assert.equal(stunFast.highWater, 8 * 1024 * 1024);
+  assert.equal(relayInitial.highWater, 1.5 * 1024 * 1024);
+  assert.equal(relaySlow.highWater, 1024 * 1024);
+  assert.equal(unknown.highWater, 1.5 * 1024 * 1024);
+  assert.equal(protocol.MSG.PROGRESS_ACK, 'progress-ack');
   assert.equal(protocol.DEFAULT_CHUNK_SIZE, 256 * 1024);
   assert.equal(protocol.MAX_CHUNK_SIZE, 1024 * 1024);
   assert.equal(protocol.READ_SLAB_BYTES, 8 * 1024 * 1024);

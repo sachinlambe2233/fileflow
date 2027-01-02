@@ -521,21 +521,44 @@
         }
 
         this.lastRoute = { label, type, rttMs, localType, remoteType };
-        // Adapt SCTP buffer thresholds for LAN/direct WAN (high throughput) vs TURN relay (lower bloat)
-        const nextThresholds = P.getBufferThresholds(type);
-        this.bufferHighWater = nextThresholds.highWater;
-        this.bufferLowWater = nextThresholds.lowWater;
-        if (this.dc && this.dc.readyState === 'open') {
-          try {
-            this.dc.bufferedAmountLowThreshold = this.bufferLowWater;
-          } catch {
-            // ignore unsupported runtime updates
-          }
-        }
+        // Adapt SCTP buffer thresholds for LAN/direct WAN/TURN relay and live throughput
+        const activeSpeed = this.sendState?.emaSpeed || this.recvState?.emaSpeed || 0;
+        this._applyBufferThresholds(type, activeSpeed);
         this._emit('onRouteStats', this.lastRoute);
       } catch {
         // ignore stats failures
       }
+    }
+
+    _applyBufferThresholds(routeType, speedBps = 0) {
+      const next = P.getBufferThresholds(routeType, speedBps);
+      if (this.bufferHighWater === next.highWater && this.bufferLowWater === next.lowWater) return;
+      this.bufferHighWater = next.highWater;
+      this.bufferLowWater = next.lowWater;
+      if (this.dc && this.dc.readyState === 'open') {
+        try {
+          this.dc.bufferedAmountLowThreshold = this.bufferLowWater;
+        } catch {
+          // ignore unsupported runtime updates
+        }
+      }
+    }
+
+    async _waitForInFlightWindow(state) {
+      const maxInFlight = Math.max(1024 * 1024, this.bufferHighWater);
+      if (!state.remoteAckActive || state.sentBytes - state.remoteAckBytes < maxInFlight) return;
+      await new Promise((resolve) => {
+        let done = false;
+        const finish = () => {
+          if (done) return;
+          done = true;
+          clearTimeout(timer);
+          if (state.inFlightResolver === finish) state.inFlightResolver = null;
+          resolve();
+        };
+        state.inFlightResolver = finish;
+        const timer = setTimeout(finish, 60);
+      });
     }
 
     _sendControl(obj) {
@@ -613,6 +636,10 @@
         items,
         totalBytes,
         sentBytes: 0,
+        remoteAckActive: false,
+        remoteAckBytes: 0,
+        remoteAckFileBytes: {},
+        inFlightResolver: null,
         active: true,
         accepted: false,
         paused: false,
@@ -753,6 +780,9 @@
 
               if (this.dc.bufferedAmount >= this.bufferHighWater) {
                 await this._waitForBufferDrain();
+              }
+              if (state.remoteAckActive) {
+                await this._waitForInFlightWindow(state);
               }
 
               const end = Math.min(slabOffset + chunkSize, slabBytes.byteLength);
@@ -915,6 +945,7 @@
         writerChain: Promise.resolve(),
         startedAt: performance.now(),
         lastUiUpdate: 0,
+        lastProgressAckSent: 0,
         lastSampleTime: performance.now(),
         lastSampleBytes: 0,
         emaSpeed: 0,
@@ -992,6 +1023,7 @@
         this.sendState.cancelled = true;
         this.sendState.active = false;
         if (this.sendState.pauseResolver) this.sendState.pauseResolver();
+        if (this.sendState.inFlightResolver) this.sendState.inFlightResolver();
         if (this.sendState.ackWaiter) this.sendState.ackWaiter.reject(new Error(reason));
         this.sendState = null;
       }
@@ -1124,6 +1156,24 @@
           }
           break;
 
+        case P.MSG.PROGRESS_ACK: {
+          const state = this.sendState;
+          if (!state || state.transferId !== msg.transferId) break;
+          const totalRecv = Number(msg.totalReceived);
+          if (Number.isFinite(totalRecv) && totalRecv >= 0) {
+            state.remoteAckActive = true;
+            state.remoteAckBytes = Math.min(state.totalBytes, Math.max(state.remoteAckBytes, totalRecv));
+            if (typeof msg.fileIndex === 'number' && Number.isFinite(Number(msg.fileReceived))) {
+              const prev = state.remoteAckFileBytes[msg.fileIndex] || 0;
+              state.remoteAckFileBytes[msg.fileIndex] = Math.max(prev, Number(msg.fileReceived));
+            }
+            if (state.inFlightResolver) state.inFlightResolver();
+            const currentItem = state.items.find((f) => f.status === 'sending') || state.items[0];
+            this._emitProgress('sender', state, currentItem, false);
+          }
+          break;
+        }
+
         case P.MSG.TRANSFER_PAUSE: {
           const state = this.sendState || this.recvState;
           if (state && state.transferId === msg.transferId) {
@@ -1150,6 +1200,7 @@
             this.sendState.cancelled = true;
             this.sendState.active = false;
             if (this.sendState.pauseResolver) this.sendState.pauseResolver();
+            if (this.sendState.inFlightResolver) this.sendState.inFlightResolver();
             if (this.sendState.ackWaiter) this.sendState.ackWaiter.reject(new Error('Cancelled by receiver.'));
             this.sendState = null;
           }
@@ -1371,6 +1422,24 @@
       }
 
       this._emitProgress('receiver', state, current.item, false);
+
+      // Send lightweight progress ACK back to sender every ~150 ms so both devices stay in sync
+      // and sender enforces true in-flight backpressure across slow/mobile cross-network links.
+      const ackNow = performance.now();
+      if (this.channelReady && (ackNow - state.lastProgressAckSent >= 150 || current.bytesReceived === current.item.size)) {
+        state.lastProgressAckSent = ackNow;
+        try {
+          this._sendControl({
+            t: P.MSG.PROGRESS_ACK,
+            transferId: state.transferId,
+            totalReceived: state.receivedBytes,
+            fileIndex: current.item.index,
+            fileReceived: current.bytesReceived,
+          });
+        } catch {
+          // non-fatal
+        }
+      }
     }
 
     async _finalizeIncomingFile(msg) {
@@ -1485,6 +1554,7 @@
         this.sendState.cancelled = true;
         this.sendState.active = false;
         if (this.sendState.pauseResolver) this.sendState.pauseResolver();
+        if (this.sendState.inFlightResolver) this.sendState.inFlightResolver();
         if (this.sendState.ackWaiter) this.sendState.ackWaiter.reject(new Error(message));
         this.sendState = null;
       }
@@ -1507,19 +1577,41 @@
       if (!force && now - state.lastUiUpdate < PROGRESS_THROTTLE_MS) return;
       state.lastUiUpdate = now;
 
-      const transferred = role === 'sender' ? state.sentBytes : state.receivedBytes;
+      const buffered = role === 'sender' ? Math.max(0, this.dc?.bufferedAmount || 0) : 0;
+      const rawTransferred = role === 'sender' ? state.sentBytes : state.receivedBytes;
+      // On sender, reflect bytes actually delivered (receiver PROGRESS_ACK when available,
+      // otherwise bytes drained out of the local SCTP send buffer) — never fake buffered jumps.
+      const wireSent = role === 'sender' ? Math.max(0, rawTransferred - Math.min(rawTransferred, buffered)) : rawTransferred;
+      const transferred =
+        role === 'sender' && state.remoteAckActive
+          ? Math.min(state.totalBytes, Math.max(0, state.remoteAckBytes))
+          : wireSent;
+
       const dt = (now - state.lastSampleTime) / 1000;
       if (dt >= 0.25) {
         const instantSpeed = Math.max(0, (transferred - state.lastSampleBytes) / dt);
         state.emaSpeed = state.emaSpeed === 0 ? instantSpeed : state.emaSpeed * 0.65 + instantSpeed * 0.35;
         state.lastSampleTime = now;
         state.lastSampleBytes = transferred;
+        // Dynamically adapt SCTP buffer size to real link speed (prevents mobile bufferbloat)
+        this._applyBufferThresholds(this.lastRoute.type, state.emaSpeed);
       }
 
       const speed = state.paused ? 0 : state.emaSpeed;
       const remainingBytes = Math.max(0, state.totalBytes - transferred);
       const etaSec = speed > 1024 ? remainingBytes / speed : null;
       const overallPct = state.totalBytes > 0 ? Math.min(100, (transferred / state.totalBytes) * 100) : 100;
+
+      const senderFileDone = (f) => {
+        if (f.status === 'done') return f.size;
+        if (state.remoteAckActive) {
+          return Math.min(f.size, state.remoteAckFileBytes[f.index] || 0);
+        }
+        if (currentItem && f.index === currentItem.index) {
+          return Math.max(0, f.sentBytes - Math.min(f.sentBytes, buffered));
+        }
+        return f.sentBytes;
+      };
 
       this._emit('onTransferProgress', {
         role,
@@ -1530,14 +1622,14 @@
         speedBps: speed,
         etaSec,
         paused: Boolean(state.paused),
-        bufferedBytes: this.dc?.bufferedAmount || 0,
+        bufferedBytes: buffered,
         currentFile: currentItem
           ? {
               id: currentItem.id,
               index: currentItem.index,
               name: currentItem.name,
               size: currentItem.size,
-              doneBytes: role === 'sender' ? currentItem.sentBytes : currentItem.receivedBytes,
+              doneBytes: role === 'sender' ? senderFileDone(currentItem) : currentItem.receivedBytes,
               status: currentItem.status,
               verified: currentItem.verified,
             }
@@ -1547,7 +1639,7 @@
           index: f.index,
           name: f.name,
           size: f.size,
-          doneBytes: role === 'sender' ? f.sentBytes : f.receivedBytes,
+          doneBytes: role === 'sender' ? senderFileDone(f) : f.receivedBytes,
           status: f.status,
           verified: f.verified,
         })),
@@ -1611,6 +1703,7 @@
       if (this.sendState) {
         this.sendState.cancelled = true;
         if (this.sendState.pauseResolver) this.sendState.pauseResolver();
+        if (this.sendState.inFlightResolver) this.sendState.inFlightResolver();
         if (this.sendState.ackWaiter) this.sendState.ackWaiter.reject(new Error('Session closed.'));
         this.sendState = null;
       }
