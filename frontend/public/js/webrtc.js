@@ -37,6 +37,83 @@
     return hex;
   }
 
+  class HashWorkerClient {
+    constructor() {
+      this.worker = null;
+      this.failed = false;
+      this.waiters = new Map();
+    }
+
+    isAvailable() {
+      if (this.failed) return false;
+      if (this.worker) return true;
+      if (typeof root.Worker !== 'function') {
+        this.failed = true;
+        return false;
+      }
+      try {
+        this.worker = new root.Worker('/js/hash-worker.js');
+        this.worker.onmessage = (event) => {
+          const { jobId, hex, error } = event.data || {};
+          const waiter = this.waiters.get(jobId);
+          if (!waiter) return;
+          this.waiters.delete(jobId);
+          if (error) waiter.reject(new Error(error));
+          else waiter.resolve(hex);
+        };
+        this.worker.onerror = () => {
+          this.failed = true;
+          for (const [, waiter] of this.waiters.entries()) {
+            waiter.reject(new Error('Background hash worker failed.'));
+          }
+          this.waiters.clear();
+          if (this.worker) {
+            try {
+              this.worker.terminate();
+            } catch {
+              // ignore
+            }
+            this.worker = null;
+          }
+        };
+        return true;
+      } catch {
+        this.failed = true;
+        return false;
+      }
+    }
+
+    startJob(jobId) {
+      this.worker.postMessage({ cmd: 'reset', jobId });
+    }
+
+    updateTransfer(jobId, arrayBuffer) {
+      this.worker.postMessage({ cmd: 'update', jobId, buf: arrayBuffer }, [arrayBuffer]);
+    }
+
+    digest(jobId) {
+      return new Promise((resolve, reject) => {
+        this.waiters.set(jobId, { resolve, reject });
+        this.worker.postMessage({ cmd: 'digest', jobId });
+      });
+    }
+
+    destroy() {
+      for (const [, waiter] of this.waiters.entries()) {
+        waiter.reject(new Error('Hash worker terminated.'));
+      }
+      this.waiters.clear();
+      if (this.worker) {
+        try {
+          this.worker.terminate();
+        } catch {
+          // ignore
+        }
+        this.worker = null;
+      }
+    }
+  }
+
   class FileFlowTransferEngine {
     constructor({ socket, role, iceConfig, chunkSize, callbacks = {} }) {
       this.socket = socket;
@@ -86,6 +163,14 @@
       const initialThresholds = P.getBufferThresholds('unknown');
       this.bufferHighWater = initialThresholds.highWater;
       this.bufferLowWater = initialThresholds.lowWater;
+      this.hashWorker = null;
+    }
+
+    _getHashWorker() {
+      if (!this.hashWorker) {
+        this.hashWorker = new HashWorkerClient();
+      }
+      return this.hashWorker.isAvailable() ? this.hashWorker : null;
     }
 
     _emit(name, payload) {
@@ -527,10 +612,15 @@
 
           item.status = 'sending';
           const chunkSize = P.clampChunkSize(this.chunkSize, this.pc?.sctp?.maxMessageSize);
-          const slabSize = Math.max(chunkSize, P.READ_SLAB_BYTES || 4 * 1024 * 1024);
+          const slabSize = Math.max(chunkSize, P.READ_SLAB_BYTES || 8 * 1024 * 1024);
           const canSingleSlabNativeHash =
             hasSubtleSha256() && item.size > 0 && item.size <= slabSize;
-          const hasher = canSingleSlabNativeHash ? null : new StreamingSHA256();
+          const workerClient =
+            !canSingleSlabNativeHash && item.size > 0 ? this._getHashWorker() : null;
+          const hashJobId = workerClient ? `${state.transferId}:s:${item.index}` : null;
+          if (workerClient) workerClient.startJob(hashJobId);
+          const hasher =
+            canSingleSlabNativeHash || workerClient ? null : new StreamingSHA256();
           let nativeHashPromise = null;
 
           // Reusable binary frame buffer eliminates per-chunk GC allocations
@@ -622,9 +712,20 @@
 
               this._emitProgress('sender', state, item, false);
             }
+
+            // Transfer finished slab zero-copy to background hash worker (0 ms main-thread SHA-256)
+            if (workerClient) {
+              workerClient.updateTransfer(hashJobId, slabBuf);
+            }
           }
 
-          const sha256 = nativeHashPromise ? await nativeHashPromise : hasher ? hasher.digestHex() : new StreamingSHA256().digestHex();
+          const sha256 = nativeHashPromise
+            ? await nativeHashPromise
+            : workerClient
+              ? await workerClient.digest(hashJobId)
+              : hasher
+                ? hasher.digestHex()
+                : new StreamingSHA256().digestHex();
           item.sha256 = sha256;
 
           // Wait for receiver ACK & SHA-256 verification before marking file done
@@ -1072,12 +1173,19 @@
 
       const useNativeHash =
         storageMode === 'memory' && hasSubtleSha256() && item.size > 0 && item.size <= NATIVE_HASH_MAX_BYTES;
+      const workerClient = !useNativeHash && item.size > 0 ? this._getHashWorker() : null;
+      const hashJobId = workerClient ? `${state.transferId}:r:${item.index}` : null;
+      if (workerClient) workerClient.startJob(hashJobId);
       const batchCap = P.OPFS_WRITE_BATCH_BYTES || 2 * 1024 * 1024;
 
       state.currentFile = {
         item,
         expectedSeq: 0,
-        hasher: useNativeHash ? null : new StreamingSHA256(),
+        hasher: useNativeHash || workerClient ? null : new StreamingSHA256(),
+        hashWorker: workerClient,
+        hashJobId,
+        hashBatch: workerClient && storageMode !== 'opfs' ? new Uint8Array(batchCap) : null,
+        hashBatchLen: 0,
         useNativeHash,
         chunks: storageMode === 'memory' ? [] : null,
         writable,
@@ -1091,9 +1199,27 @@
       this._emitProgress('receiver', state, item, true);
     }
 
+    _flushHashBatch(current, force) {
+      if (!current.hashWorker || !current.hashBatch || current.hashBatchLen === 0) return;
+      if (force) {
+        const sliced = current.hashBatch.slice(0, current.hashBatchLen).buffer;
+        current.hashBatchLen = 0;
+        current.hashWorker.updateTransfer(current.hashJobId, sliced);
+      } else {
+        const buf = current.hashBatch.buffer;
+        current.hashBatch = new Uint8Array(current.hashBatch.byteLength);
+        current.hashBatchLen = 0;
+        current.hashWorker.updateTransfer(current.hashJobId, buf);
+      }
+    }
+
     _flushOpfsBatch(state, current) {
       if (!current.writable || current.writeBatchLen === 0) return;
       const batch = current.writeBatch.subarray(0, current.writeBatchLen);
+      if (current.hashWorker) {
+        // Send a copy to background hash worker while OPFS writes the original buffer asynchronously
+        current.hashWorker.updateTransfer(current.hashJobId, batch.slice().buffer);
+      }
       current.writeBatch = new Uint8Array(current.writeBatch.byteLength);
       current.writeBatchLen = 0;
       state.writerChain = state.writerChain
@@ -1146,6 +1272,9 @@
         const batch = current.writeBatch;
         if (chunkBytes.byteLength >= batch.byteLength) {
           this._flushOpfsBatch(state, current);
+          if (current.hashWorker) {
+            current.hashWorker.updateTransfer(current.hashJobId, chunkBytes.slice().buffer);
+          }
           const direct = chunkBytes;
           state.writerChain = state.writerChain
             .then(() => {
@@ -1164,6 +1293,18 @@
           current.writeBatchLen += chunkBytes.byteLength;
         }
       } else {
+        if (current.hashWorker && current.hashBatch) {
+          if (chunkBytes.byteLength >= current.hashBatch.byteLength) {
+            this._flushHashBatch(current, true);
+            current.hashWorker.updateTransfer(current.hashJobId, chunkBytes.slice().buffer);
+          } else {
+            if (current.hashBatchLen + chunkBytes.byteLength > current.hashBatch.byteLength) {
+              this._flushHashBatch(current, false);
+            }
+            current.hashBatch.set(chunkBytes, current.hashBatchLen);
+            current.hashBatchLen += chunkBytes.byteLength;
+          }
+        }
         current.chunks.push(chunkBytes);
       }
 
@@ -1176,10 +1317,13 @@
       const current = state.currentFile;
 
       try {
-        // Flush any buffered OPFS bytes and wait for all queued disk writes
+        // Flush any buffered OPFS/hash bytes and wait for all queued disk writes
         if (current.storageMode === 'opfs' && current.writable) {
           this._flushOpfsBatch(state, current);
           current.writeBatch = null;
+        } else if (current.hashWorker && current.hashBatch) {
+          this._flushHashBatch(current, true);
+          current.hashBatch = null;
         }
         await state.writerChain;
 
@@ -1191,14 +1335,16 @@
         } else {
           fileBlob = new Blob(current.chunks || [], { type: current.item.type });
           current.writeBatch = null;
-      current.writeBatchLen = 0;
-      current.chunks = null;
+          current.writeBatchLen = 0;
+          current.chunks = null;
         }
 
         let computedSha;
         if (current.useNativeHash && hasSubtleSha256()) {
           const fullBuf = await fileBlob.arrayBuffer();
           computedSha = bytesToHex(await root.crypto.subtle.digest('SHA-256', fullBuf));
+        } else if (current.hashWorker) {
+          computedSha = await current.hashWorker.digest(current.hashJobId);
         } else if (current.hasher) {
           computedSha = current.hasher.digestHex();
         } else {
@@ -1410,6 +1556,10 @@
         this.recvState = null;
       }
       this.pendingIncomingOffer = null;
+      if (this.hashWorker) {
+        this.hashWorker.destroy();
+        this.hashWorker = null;
+      }
       this._teardownPeerOnly();
       U.releaseWakeLock();
     }

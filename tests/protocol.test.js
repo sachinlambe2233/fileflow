@@ -64,18 +64,21 @@ test('Adaptive buffer thresholds optimize LAN/STUN vs TURN relay', () => {
   const lan = protocol.getBufferThresholds('lan');
   const stun = protocol.getBufferThresholds('stun');
   const relay = protocol.getBufferThresholds('relay');
-  assert.equal(lan.highWater, 8 * 1024 * 1024);
-  assert.equal(lan.lowWater, 4 * 1024 * 1024);
-  assert.equal(stun.highWater, 8 * 1024 * 1024);
-  assert.equal(relay.highWater, 4 * 1024 * 1024);
-  assert.equal(relay.lowWater, 2 * 1024 * 1024);
+  assert.equal(lan.highWater, 12 * 1024 * 1024);
+  assert.equal(lan.lowWater, 6 * 1024 * 1024);
+  assert.equal(stun.highWater, 12 * 1024 * 1024);
+  assert.equal(relay.highWater, 6 * 1024 * 1024);
+  assert.equal(relay.lowWater, 3 * 1024 * 1024);
   assert.equal(protocol.DEFAULT_CHUNK_SIZE, 256 * 1024);
+  assert.equal(protocol.MAX_CHUNK_SIZE, 1024 * 1024);
+  assert.equal(protocol.READ_SLAB_BYTES, 8 * 1024 * 1024);
 });
 
 test('clampChunkSize respects bounds and peer sctp maxMessageSize', () => {
   assert.equal(protocol.clampChunkSize(100, null), protocol.MIN_CHUNK_SIZE);
-  assert.equal(protocol.clampChunkSize(999_999, null), protocol.MAX_CHUNK_SIZE);
+  assert.equal(protocol.clampChunkSize(2_000_000, null), protocol.MAX_CHUNK_SIZE);
   assert.equal(protocol.clampChunkSize(262_144, 65_536), 65_536 - protocol.HEADER_BYTES - 64);
+  assert.equal(protocol.clampChunkSize(1_048_576, 262_144), 262_144 - protocol.HEADER_BYTES - 64);
 });
 
 test('sanitizeFilename blocks path traversal, bidi overrides, control chars, and Windows reserved names', () => {

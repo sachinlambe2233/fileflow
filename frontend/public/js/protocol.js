@@ -16,13 +16,13 @@
 
   const HEADER_BYTES = 8;
   const MIN_CHUNK_SIZE = 16 * 1024;
-  const DEFAULT_CHUNK_SIZE = 256 * 1024; // Auto-clamped to peer sctp.maxMessageSize on channel open
-  const MAX_CHUNK_SIZE = 256 * 1024;
-  const BUFFER_HIGH_WATER = 8 * 1024 * 1024; // 8 MB high-water keeps LAN & high-RTT WAN saturated
-  const BUFFER_LOW_WATER = 4 * 1024 * 1024; // 4 MB resume threshold prevents SCTP pipe starvation
-  const RELAY_BUFFER_HIGH_WATER = 4 * 1024 * 1024; // 4 MB avoids excessive TURN bufferbloat
-  const RELAY_BUFFER_LOW_WATER = 2 * 1024 * 1024; // 2 MB resume threshold for TURN relays
-  const READ_SLAB_BYTES = 4 * 1024 * 1024; // 4 MB read-ahead slab (64x fewer disk IPCs vs 64 KB)
+  const DEFAULT_CHUNK_SIZE = 256 * 1024; // 256 KB default (max supported by Chromium SCTP)
+  const MAX_CHUNK_SIZE = 1024 * 1024; // Up to 1 MB when peer sctp.maxMessageSize allows (auto-clamped)
+  const BUFFER_HIGH_WATER = 12 * 1024 * 1024; // 12 MB high-water (stays 4 MB below Chromium 16 MB cap)
+  const BUFFER_LOW_WATER = 6 * 1024 * 1024; // 6 MB resume threshold keeps LAN & WAN pipe saturated
+  const RELAY_BUFFER_HIGH_WATER = 6 * 1024 * 1024; // 6 MB high-water for TURN relays
+  const RELAY_BUFFER_LOW_WATER = 3 * 1024 * 1024; // 3 MB resume threshold for TURN relays
+  const READ_SLAB_BYTES = 8 * 1024 * 1024; // 8 MB read-ahead slab (128 disk reads per GB)
   const OPFS_WRITE_BATCH_BYTES = 2 * 1024 * 1024; // 2 MB batched OPFS writes (32x fewer disk IPCs)
 
   const MSG = Object.freeze({

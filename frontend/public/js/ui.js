@@ -592,7 +592,9 @@
                             <option value="16384" ${state.chunkSize === 16384 ? 'selected' : ''}>16 KB</option>
                             <option value="65536" ${state.chunkSize === 65536 ? 'selected' : ''}>64 KB</option>
                             <option value="131072" ${state.chunkSize === 131072 ? 'selected' : ''}>128 KB</option>
-                            <option value="262144" ${state.chunkSize === 262144 ? 'selected' : ''}>256 KB (Fastest · Auto)</option>
+                            <option value="262144" ${state.chunkSize === 262144 ? 'selected' : ''}>256 KB (Default · Auto)</option>
+                            <option value="524288" ${state.chunkSize === 524288 ? 'selected' : ''}>512 KB (Auto-Clamped)</option>
+                            <option value="1048576" ${state.chunkSize === 1048576 ? 'selected' : ''}>1 MB (Auto-Clamped)</option>
                           </select>
                           <button type="button" class="btn btn-ghost btn-sm" id="btnClearQueue">Clear</button>
                         </div>
