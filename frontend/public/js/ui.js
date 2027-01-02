@@ -564,9 +564,9 @@
 
                 ${
                   !state.channelReady
-                    ? `<div class="notice notice--warning" style="margin-bottom:16px;">
+                    ? `<div class="notice ${state.connectionSlowNotice ? 'notice--danger' : 'notice--warning'}" style="margin-bottom:16px;">
                          <span class="spinner" style="width:16px;height:16px;border-width:2px;flex-shrink:0;"></span>
-                         <span>Establishing secure peer-to-peer WebRTC DataChannel… you can pick files now and send once ready.</span>
+                         <span>${esc(state.connectionSlowNotice || 'Establishing secure peer-to-peer WebRTC DataChannel… you can pick files now and send once ready.')}</span>
                        </div>`
                     : ''
                 }
@@ -592,7 +592,7 @@
                             <option value="16384" ${state.chunkSize === 16384 ? 'selected' : ''}>16 KB</option>
                             <option value="65536" ${state.chunkSize === 65536 ? 'selected' : ''}>64 KB</option>
                             <option value="131072" ${state.chunkSize === 131072 ? 'selected' : ''}>128 KB</option>
-                            <option value="262144" ${state.chunkSize === 262144 ? 'selected' : ''}>256 KB (Default · Auto)</option>
+                            <option value="262144" ${state.chunkSize === 262144 || ![16384, 65536, 131072, 262144, 524288, 1048576].includes(state.chunkSize) ? 'selected' : ''}>256 KB (Default · Auto)</option>
                             <option value="524288" ${state.chunkSize === 524288 ? 'selected' : ''}>512 KB (Auto-Clamped)</option>
                             <option value="1048576" ${state.chunkSize === 1048576 ? 'selected' : ''}>1 MB (Auto-Clamped)</option>
                           </select>

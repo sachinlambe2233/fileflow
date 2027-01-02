@@ -22,7 +22,10 @@
     role: null, // 'host' | 'peer'
     myDevice,
     publicConfig: { defaultChunkSize: P.DEFAULT_CHUNK_SIZE, turnConfigured: false },
-    chunkSize: P.DEFAULT_CHUNK_SIZE,
+    chunkSize: P.DEFAULT_CHUNK_SIZE, // User-requested chunk size (stays 262144 = 256 KB by default)
+    effectiveChunkSize: null, // Negotiated wire chunk size (clamped to peer sctp.maxMessageSize)
+    maxMessageSize: null,
+    connectionSlowNotice: null,
     hostSession: null, // { sessionId, hostToken, pairingCode, formattedCode, joinUrl, qrSvg, expiresAt, iceConfig, networkInfo }
     sessionError: null,
     peerToken: null,
@@ -427,16 +430,29 @@
       callbacks: {
         onConnectionState: (connState) => {
           if (connState === 'connected') {
+            state.connectionSlowNotice = null;
             UI.updateHeaderStatus('P2P Encrypted', 'success');
           } else if (connState === 'reconnecting' || connState === 'disconnected') {
             UI.updateHeaderStatus('Reconnecting…', 'warning');
+          } else if (connState === 'slow') {
+            const turnReady = Boolean(state.iceConfig?.turnConfigured);
+            state.connectionSlowNotice = turnReady
+              ? 'Cross-network handshake is taking longer than usual. Retrying WebRTC connection…'
+              : 'Different-network connection blocked or slow: no TURN relay is configured on this server. Mobile 4G/5G ↔ Wi-Fi usually needs TURN_URLS, TURN_USERNAME, and TURN_CREDENTIAL set on Render.';
+            UI.updateHeaderStatus('NAT blocked / retrying…', 'warning');
+            if (state.screen === 'send-select' || state.screen === 'receive-approve' || state.screen === 'direction' || state.screen === 'connected') {
+              goToScreen(state.screen);
+            }
           }
         },
-        onChannelOpen: ({ chunkSize }) => {
+        onChannelOpen: ({ chunkSize, maxMessageSize }) => {
           state.channelReady = true;
-          state.chunkSize = chunkSize;
+          state.connectionSlowNotice = null;
+          // Store negotiated wire size separately so state.chunkSize stays at the selected option (262144 = 256 KB)
+          state.effectiveChunkSize = chunkSize;
+          state.maxMessageSize = maxMessageSize || null;
           UI.updateHeaderStatus('P2P Ready', 'success');
-          if (state.screen === 'send-select' || state.screen === 'direction' || state.screen === 'connected') {
+          if (state.screen === 'send-select' || state.screen === 'receive-approve' || state.screen === 'direction' || state.screen === 'connected') {
             goToScreen(state.screen);
           }
         },
@@ -1222,10 +1238,12 @@
       const cfgResp = await fetch(apiUrl('/api/config'));
       if (cfgResp.ok) {
         state.publicConfig = await cfgResp.json();
-        state.chunkSize = state.publicConfig.defaultChunkSize || P.DEFAULT_CHUNK_SIZE;
+        const serverDefault = Number.parseInt(state.publicConfig.defaultChunkSize, 10) || 0;
+        // Always start every visit at 256 KB (262144) or higher if explicitly configured
+        state.chunkSize = Math.max(P.DEFAULT_CHUNK_SIZE, serverDefault);
       }
     } catch {
-      // continue; session call will report connectivity error clearly
+      state.chunkSize = P.DEFAULT_CHUNK_SIZE;
     }
 
     const incoming = parseIncomingUrl();

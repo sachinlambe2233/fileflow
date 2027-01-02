@@ -128,6 +128,7 @@
       this.dc = null;
 
       this.pendingIceCandidates = [];
+      this.localIceCandidates = [];
       this.remoteDescriptionSet = false;
       this.iceRestartAttempted = false;
       this.channelReady = false;
@@ -152,7 +153,23 @@
       this._boundOnAnswer = (msg) => this.handleRemoteAnswer(msg);
       this._boundOnIce = (msg) => this.handleRemoteIce(msg);
       this._boundOnRequestOffer = () => {
-        if (this.role === 'host') this.createOffer({ iceRestart: false });
+        if (this.role !== 'host' || !this.pc || this.destroyed) return;
+        // Replay existing local offer + gathered ICE candidates if available so slow 4G/5G peers
+        // never lose candidates gathered before their RTCPeerConnection initialized.
+        if (this.pc.localDescription && this.pc.signalingState === 'have-local-offer') {
+          this.socket.emit('rtc:offer', {
+            sdp: { type: this.pc.localDescription.type, sdp: this.pc.localDescription.sdp },
+            iceRestart: false,
+          });
+          for (const cand of this.localIceCandidates) {
+            this.socket.emit('rtc:ice-candidate', { candidate: cand });
+          }
+          if (this.pc.iceGatheringState === 'complete') {
+            this.socket.emit('rtc:ice-candidate', { candidate: { candidate: '' } });
+          }
+        } else {
+          this.createOffer({ iceRestart: true });
+        }
       };
 
       this.socket.on('rtc:offer', this._boundOnOffer);
@@ -189,16 +206,18 @@
       this.pc = new RTCPeerConnection({
         iceServers: this.iceConfig.iceServers || [],
         iceCandidatePoolSize: this.iceConfig.iceCandidatePoolSize || 10,
+        bundlePolicy: 'max-bundle',
       });
       this.remoteDescriptionSet = false;
       this.pendingIceCandidates = [];
+      this.localIceCandidates = [];
       this.iceRestartAttempted = false;
 
       this.pc.onicecandidate = (event) => {
         if (event.candidate) {
-          this.socket.emit('rtc:ice-candidate', {
-            candidate: event.candidate.toJSON ? event.candidate.toJSON() : event.candidate,
-          });
+          const json = event.candidate.toJSON ? event.candidate.toJSON() : event.candidate;
+          this.localIceCandidates.push(json);
+          this.socket.emit('rtc:ice-candidate', { candidate: json });
         } else {
           this.socket.emit('rtc:ice-candidate', { candidate: { candidate: '' } });
         }
@@ -209,27 +228,43 @@
         this._emit('onConnectionState', state);
         if (state === 'connected') {
           this.iceRestartAttempted = false;
+          this._clearConnectTimers();
           this.updateConnectionStats();
         } else if (state === 'disconnected') {
           if (this.role === 'host' && !this.iceRestartAttempted && !this.destroyed) {
             this.iceRestartAttempted = true;
-            setTimeout(() => {
+            this._iceRestartTimer = setTimeout(() => {
               if (this.pc && this.pc.connectionState === 'disconnected' && !this.destroyed) {
+                this.localIceCandidates = [];
                 this.createOffer({ iceRestart: true });
               }
             }, 1500);
           }
         } else if (state === 'failed') {
-          this._handleTransportFailure('WebRTC peer connection failed. A TURN relay may be required across restrictive firewalls or mobile NATs.');
+          this._handleIceFailure();
         }
       };
 
       this.pc.oniceconnectionstatechange = () => {
         const state = this.pc?.iceConnectionState;
         if (state === 'connected' || state === 'completed') {
+          this._clearConnectTimers();
           this.updateConnectionStats();
+        } else if (state === 'failed') {
+          this._handleIceFailure();
         }
       };
+
+      // Surface slow cross-network handshakes (typically missing TURN on 4G/5G ↔ Wi-Fi)
+      this._connectTimeoutTimer = setTimeout(() => {
+        if (this.channelReady || this.destroyed) return;
+        this._emit('onConnectionState', 'slow');
+        if (this.role === 'host' && !this.iceRestartAttempted) {
+          this.iceRestartAttempted = true;
+          this.localIceCandidates = [];
+          this.createOffer({ iceRestart: true });
+        }
+      }, 9000);
 
       if (this.role === 'host') {
         const channel = this.pc.createDataChannel('fileflow-data', { ordered: true });
@@ -246,6 +281,32 @@
           }
         }, 1200);
       }
+    }
+
+    _clearConnectTimers() {
+      if (this._connectTimeoutTimer) {
+        clearTimeout(this._connectTimeoutTimer);
+        this._connectTimeoutTimer = null;
+      }
+      if (this._iceRestartTimer) {
+        clearTimeout(this._iceRestartTimer);
+        this._iceRestartTimer = null;
+      }
+    }
+
+    _handleIceFailure() {
+      if (this.destroyed) return;
+      if (this.role === 'host' && !this.iceRestartAttempted && this.pc) {
+        this.iceRestartAttempted = true;
+        this.localIceCandidates = [];
+        this.createOffer({ iceRestart: true });
+        this._emit('onConnectionState', 'reconnecting');
+        return;
+      }
+      const turnNote = this.iceConfig?.turnConfigured
+        ? 'The TURN relay connection also failed. Check TURN credentials and firewall rules.'
+        : 'Both devices appear to be on different networks (e.g. mobile data 4G/5G and Wi-Fi) without a TURN relay server configured. Add TURN_URLS, TURN_USERNAME, and TURN_CREDENTIAL on Render (see README).';
+      this._handleTransportFailure(`WebRTC peer connection failed. ${turnNote}`);
     }
 
     async createOffer({ iceRestart = false } = {}) {
@@ -359,6 +420,7 @@
 
       this.dc.onopen = () => {
         this.channelReady = true;
+        this._clearConnectTimers();
         this.chunkSize = P.clampChunkSize(this.chunkSize, this.pc?.sctp?.maxMessageSize);
         this._startKeepalive();
         this.updateConnectionStats();
@@ -1505,10 +1567,12 @@
     }
 
     _teardownPeerOnly() {
+      this._clearConnectTimers();
       if (this._offerFallbackTimer) {
         clearTimeout(this._offerFallbackTimer);
         this._offerFallbackTimer = null;
       }
+      this.localIceCandidates = [];
       this._negotiatingOffer = false;
       this._stopKeepalive();
       this.channelReady = false;
