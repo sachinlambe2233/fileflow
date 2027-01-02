@@ -487,14 +487,23 @@
       try {
         const stats = await this.pc.getStats();
         let activePair = null;
+        // Prefer the browser's explicitly selected candidate pair from the transport report
         stats.forEach((report) => {
-          if (report.type === 'candidate-pair' && report.nominated && report.state === 'succeeded') {
-            activePair = report;
-          }
-          if (!activePair && report.type === 'candidate-pair' && report.state === 'succeeded') {
-            activePair = report;
+          if (report.type === 'transport' && report.selectedCandidatePairId) {
+            const selected = stats.get(report.selectedCandidatePairId);
+            if (selected) activePair = selected;
           }
         });
+        if (!activePair) {
+          stats.forEach((report) => {
+            if (report.type === 'candidate-pair' && report.nominated && report.state === 'succeeded') {
+              activePair = report;
+            }
+            if (!activePair && report.type === 'candidate-pair' && report.state === 'succeeded') {
+              activePair = report;
+            }
+          });
+        }
         if (!activePair) return;
 
         const local = stats.get(activePair.localCandidateId);
@@ -506,12 +515,13 @@
 
         const localType = local?.candidateType || '';
         const remoteType = remote?.candidateType || '';
-        const localAddr = String(local?.address || local?.ip || '').toLowerCase();
-        const remoteAddr = String(remote?.address || remote?.ip || '').toLowerCase();
+        const normalizeAddr = (raw) => String(raw || '').toLowerCase().replace(/^::ffff:/, '');
+        const localAddr = normalizeAddr(local?.address || local?.ip);
+        const remoteAddr = normalizeAddr(remote?.address || remote?.ip);
         const isPrivateAddr = (addr) => {
           if (!addr) return false;
           if (addr.endsWith('.local') || addr.startsWith('10.') || addr.startsWith('192.168.') || addr.startsWith('127.') || addr === '::1') return true;
-          if (addr.startsWith('fe80:') || addr.startsWith('fc') || addr.startsWith('fd')) return true;
+          if (addr.includes(':') && (addr.startsWith('fe80:') || addr.startsWith('fc') || addr.startsWith('fd'))) return true;
           const parts = addr.split('.').map(Number);
           return parts.length === 4 && parts[0] === 172 && parts[1] >= 16 && parts[1] <= 31;
         };

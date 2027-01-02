@@ -643,6 +643,15 @@
             </p>
           </div>
 
+          ${
+            !state.channelReady
+              ? `<div class="notice ${state.connectionSlowNotice ? 'notice--danger' : 'notice--warning'}" style="margin-bottom:16px;">
+                   <span class="spinner" style="width:16px;height:16px;border-width:2px;flex-shrink:0;"></span>
+                   <span>${esc(state.connectionSlowNotice || 'Establishing secure peer-to-peer WebRTC DataChannel…')}</span>
+                 </div>`
+              : ''
+          }
+
           <div style="display:flex;justify-content:center;padding:8px 0 18px;">
             <label class="pill pill--brand" style="cursor:pointer;padding:10px 16px;gap:10px;font-size:0.86rem;">
               <input type="checkbox" id="toggleAutoDownload" ${state.autoDownload ? 'checked' : ''} style="width:16px;height:16px;accent-color:#10b981;cursor:pointer;" />
